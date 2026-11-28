@@ -44,6 +44,8 @@ import {
 import { shopArt } from './shopart';
 import { PERKS, claimsFor, type PerkDef, type PerkId, type RunEnd } from './run';
 import type { VoyageInfo } from './voyage';
+import { escapeHtml } from './html';
+import { newPasswordProblem } from './password';
 
 const root = (): HTMLElement => document.getElementById('ui') as HTMLElement;
 const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
@@ -165,7 +167,7 @@ function buildHud(): void {
   const slots = Array.from({ length: 9 }, (_, i) => {
     const o = ORE_IDS[i];
     if (!o) return '<div class="slot"></div>';
-    return `<div class="slot" id="slot-${o}" title="${ORES[o].name}">${oreIcon(o, 'ic')}<b class="n"></b></div>`;
+    return `<div class="slot" id="slot-${o}" title="${escapeHtml(ORES[o].name)}">${oreIcon(o, 'ic')}<b class="n"></b></div>`;
   }).join('');
   h.innerHTML = `
     <div id="hurt"></div>
@@ -186,7 +188,7 @@ function buildHud(): void {
     <div id="banner" class="hidden"></div>
     <div id="hint" class="hidden"></div>
     <div id="pricebar" class="plate"><div class="pl">PRICES</div><div id="ticker"></div></div>
-    <div class="keys" id="keys">WASD move | Shift turbo | Space or click fire (aim with mouse) | E dock / gate | Esc pause | M mute</div>
+    <div class="keys" id="keys">WASD move | Shift turbo | Space fire | J/L aim | E dock / gate | Esc pause | M mute</div>
     <div id="dock">
       <div class="vitals"><div id="hearts" class="icons"></div><div id="bolts" class="icons"></div></div>
       <div id="shield-bar" class="xp shield hidden"><i id="b-shield"></i></div>
@@ -207,7 +209,7 @@ export const hud = {
     const keyLabel = (key: string): string => KEY_LABELS[key] ?? key;
     setText(
       'keys',
-      `${keyLabel(settings.bindings.up)} ${keyLabel(settings.bindings.left)} ${keyLabel(settings.bindings.down)} ${keyLabel(settings.bindings.right)} move | ${keyLabel(settings.bindings.boost)} boost | ${keyLabel(settings.bindings.fire)} fire | ${keyLabel(settings.bindings.interact)} dock | ${keyLabel(settings.bindings.pause)} pause`,
+      `${keyLabel(settings.bindings.up)} ${keyLabel(settings.bindings.left)} ${keyLabel(settings.bindings.down)} ${keyLabel(settings.bindings.right)} move | ${keyLabel(settings.bindings.boost)} boost | ${keyLabel(settings.bindings.fire)} fire | ${keyLabel(settings.bindings.aimLeft)}/${keyLabel(settings.bindings.aimRight)} aim | ${keyLabel(settings.bindings.interact)} dock | ${keyLabel(settings.bindings.pause)} pause`,
     );
     window.setTimeout(() => el('keys')?.classList.add('fade'), 25000);
   },
@@ -250,7 +252,7 @@ export const hud = {
         const left = Math.max(0, Math.round(c.deadline - s.clock));
         const m = Math.floor(left / 60);
         const sc = String(left % 60).padStart(2, '0');
-        return `<div class="ct"><b style="color:${ORES[c.ore].css}">${c.qty} ${ORES[c.ore].name}</b><span>${money(c.reward)}</span><em>${m}:${sc}</em></div>`;
+        return `<div class="ct"><b style="color:${escapeHtml(ORES[c.ore].css)}">${c.qty} ${escapeHtml(ORES[c.ore].name)}</b><span>${money(c.reward)}</span><em>${m}:${sc}</em></div>`;
       })
       .join('');
     const cshown = csh || '<div class="empty">No active contracts. Pick some up at the station.</div>';
@@ -265,9 +267,9 @@ export const hud = {
       const cls = ch > 0.4 ? 'up' : ch < -0.4 ? 'down' : '';
       const sign = ch > 0.4 ? '+' : '';
       const ev = targetMult(s.market, o) !== 1 ? ' ev' : '';
-      return `<div class="tk${ev}">${oreIcon(o)}<span>${ORES[o].name}</span><b>${money(priceOf(s.market, o))}</b><em class="${cls}">${sign}${ch.toFixed(0)}%</em></div>`;
+      return `<div class="tk${ev}">${oreIcon(o)}<span>${escapeHtml(ORES[o].name)}</span><b>${money(priceOf(s.market, o))}</b><em class="${cls}">${sign}${ch.toFixed(0)}%</em></div>`;
     }).join('');
-    const tkFull = tk + (s.market.events.length ? `<div class="evt">${s.market.events.map((e) => e.label).join(' / ')}</div>` : '');
+    const tkFull = tk + (s.market.events.length ? `<div class="evt">${s.market.events.map((e) => escapeHtml(e.label)).join(' / ')}</div>` : '');
     if (cache.get('tk') !== tkFull) {
       cache.set('tk', tkFull);
       el('ticker').innerHTML = tkFull;
@@ -343,7 +345,7 @@ export function showOverlay(title: string, body: string, buttons: OverlayButton[
   closeOverlay();
   const o = document.createElement('div');
   o.className = 'overlay';
-  o.innerHTML = `<div class="win card" role="dialog" aria-modal="true" aria-label="${title}"><div class="wt">${title}</div><div class="wb"><p>${body}</p>${extra}<div class="btns"></div></div></div>`;
+  o.innerHTML = `<div class="win card" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}"><div class="wt">${escapeHtml(title)}</div><div class="wb"><p>${body}</p>${extra}<div class="btns"></div></div></div>`;
   const box = o.querySelector('.btns') as HTMLElement;
   for (const b of buttons) {
     const btn = document.createElement('button');
@@ -366,7 +368,7 @@ export function showPerkPick(opts: {
   onMenu: () => void;
 }): void {
   const choices = opts.offer
-    .map((perk) => `<button type="button" data-perk="${perk.id}"><b>${perk.name}</b><span>${perk.desc}</span></button>`)
+    .map((perk) => `<button type="button" data-perk="${escapeHtml(perk.id)}"><b>${escapeHtml(perk.name)}</b><span>${escapeHtml(perk.desc)}</span></button>`)
     .join('');
   const buttons: Parameters<typeof showOverlay>[2] = [];
   if (opts.rerolls > 0) buttons.push({ label: `Reroll (${opts.rerolls} left)`, onClick: opts.onReroll });
@@ -402,7 +404,7 @@ export function showGate(opts: {
 }
 
 export function showRunEnd(opts: { how: RunEnd; depth: number; report: RunReport; onAgain: () => void; onMenu: () => void }): void {
-  const extra = opts.report.milestones.map((m) => `<dt>${m.name}</dt><dd>+${m.reward}</dd>`).join('');
+  const extra = opts.report.milestones.map((m) => `<dt>${escapeHtml(m.name)}</dt><dd>+${m.reward}</dd>`).join('');
   const depths = `${opts.depth} depth${opts.depth === 1 ? '' : 's'}`;
   showOverlay(
     opts.how === 'extract' ? 'EXTRACTED' : 'SHIP LOST',
@@ -421,7 +423,7 @@ export function showDiscoveryLog(save: SaveData, onClose: () => void): void {
   const rows = DISCOVERY_SITES.map((site) => {
     const found = save.discoveries.includes(site.id);
     const contents = found
-      ? `<b>${site.name}</b> · ${site.description}`
+      ? `<b>${escapeHtml(site.name)}</b> · ${escapeHtml(site.description)}`
       : 'Unidentified signal · Not recovered';
     return `<li class="${found ? 'found' : 'unknown'}"><span>Sector ${site.sector + 1}</span> ${contents}</li>`;
   }).join('');
@@ -451,8 +453,10 @@ const CONTROL_LABELS: Record<ControlAction, string> = {
   pause: 'Pause',
   mute: 'Mute audio',
   pulse: 'Pulse',
+  aimLeft: 'Aim left',
+  aimRight: 'Aim right',
 };
-const REBINDABLE_KEYS = ['W', 'A', 'S', 'D', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'SPACE', 'SHIFT', 'E', 'ESC', 'M', 'N', 'Q', 'F'];
+const REBINDABLE_KEYS = ['W', 'A', 'S', 'D', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'SPACE', 'SHIFT', 'E', 'ESC', 'M', 'N', 'Q', 'F', 'J', 'L'];
 const KEY_LABELS: Record<string, string> = {
   UP: 'Arrow Up',
   DOWN: 'Arrow Down',
@@ -467,10 +471,10 @@ export function showSettings(onClose: () => void = closeOverlay): void {
   closeOverlay();
   const settings = loadSettings();
   const keyOptions = (selected: string): string => REBINDABLE_KEYS.map((key) =>
-    `<option value="${key}" ${key === selected ? 'selected' : ''}>${KEY_LABELS[key] ?? key}</option>`,
+    `<option value="${escapeHtml(key)}" ${key === selected ? 'selected' : ''}>${escapeHtml(KEY_LABELS[key] ?? key)}</option>`,
   ).join('');
   const bindings = (Object.keys(CONTROL_LABELS) as ControlAction[])
-    .map((action) => `<label>${CONTROL_LABELS[action]}<select data-binding="${action}">${keyOptions(settings.bindings[action])}</select></label>`)
+    .map((action) => `<label>${escapeHtml(CONTROL_LABELS[action])}<select data-binding="${escapeHtml(action)}">${keyOptions(settings.bindings[action])}</select></label>`)
     .join('');
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
@@ -547,25 +551,40 @@ export interface MenuActions {
   expedition: () => void;
   newGame: () => void;
   pvp: (ranked: boolean) => void;
-  authenticate: (username: string, password: string, register: boolean) => Promise<void>;
+  authenticate: (username: string, password: string, register: boolean, accepted: boolean) => Promise<{
+    recoveryCode?: string;
+    mustChangePassword: boolean;
+  }>;
+  recoverAccount: (username: string, recoveryCode: string, newPassword: string) => Promise<{ recoveryCode: string }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  rotateRecoveryCode: (password: string) => Promise<string>;
   signOut: () => Promise<void>;
+  signOutEverywhere: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
   selectPilot: (pilot: PilotId) => void;
   selectSkin: (skin: ShipSkinId) => void;
   selectWeapon: (weapon: WeaponId) => void;
   claimDaily: (id: string) => void;
   buyCompany: (id: CompanyUpgradeId) => void;
+  /** redraws the menu from the current save and account */
+  refresh: () => void;
+  /** offered next to the menu notice when the last online request failed */
+  retry?: () => void;
+  passwordChangeRequired: boolean;
 }
 
 type MenuView = 'home' | 'expedition' | 'company' | 'loadout' | 'contracts' | 'account' | 'how';
+type AuthForm = 'signin' | 'register' | 'recover';
 
 // kept outside showMenu so a redraw (picking a pilot, claiming a contract) stays on the same page
 let menuView: MenuView = 'home';
+let authForm: AuthForm = 'signin';
 // so buying again does not mean finding the same button again
 let lastBuy = '';
 
 const whole = (n: number): string => Math.floor(n).toLocaleString('en-US');
 const tally = (rows: [string, string][]): string =>
-  `<dl class="tally">${rows.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('')}</dl>`;
+  `<dl class="tally">${rows.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>`;
 
 function expeditionPage(save: SaveData): string {
   const { run, company } = save;
@@ -577,7 +596,7 @@ function expeditionPage(save: SaveData): string {
         ['Claims if you extract now', whole(claimsFor(run, 'extract'))],
       ]) +
       (perks.length
-        ? `<div class="sub-h">Perks held</div><ul class="how">${perks.map((perk) => `<li><b>${perk.name}</b> - ${perk.desc}</li>`).join('')}</ul>`
+        ? `<div class="sub-h">Perks held</div><ul class="how">${perks.map((perk) => `<li><b>${escapeHtml(perk.name)}</b> - ${escapeHtml(perk.desc)}</li>`).join('')}</ul>`
         : '')
     : tally([
         ['Deepest depth cleared', String(company.stats.bestDepth)],
@@ -593,8 +612,8 @@ function companyPage(company: CompanyState, away: number): string {
     const level = company.upgrades[upgrade.id];
     const cost = companyCost(upgrade.id, level);
     return `<li class="ware">${art(shopArt(`co_${upgrade.id}`))}
-      <div><h3>${upgrade.name} <small>level ${level}</small></h3><p>${upgrade.desc}</p></div>
-      <button type="button" data-buy="${upgrade.id}" aria-label="Buy ${upgrade.name} for ${cost} Claims" ${company.claims >= cost ? '' : 'disabled'}><b>${whole(cost)}</b> Claims</button></li>`;
+      <div><h3>${escapeHtml(upgrade.name)} <small>level ${level}</small></h3><p>${escapeHtml(upgrade.desc)}</p></div>
+      <button type="button" data-buy="${escapeHtml(upgrade.id)}" aria-label="Buy ${escapeHtml(upgrade.name)} for ${cost} Claims" ${company.claims >= cost ? '' : 'disabled'}><b>${whole(cost)}</b> Claims</button></li>`;
   }).join('');
   const { stats } = company;
   const records = tally([
@@ -607,7 +626,7 @@ function companyPage(company: CompanyState, away: number): string {
     MILESTONES.map((m) => {
       const done = company.milestones.includes(m.id);
       const at = `${whole(Math.min(stats[m.stat], m.target))}/${m.target}`;
-      return [done ? m.name : `${m.name} <small>${at}</small>`, done ? 'Done' : `+${m.reward}`];
+      return [done ? m.name : `${m.name} (${at})`, done ? 'Done' : `+${m.reward}`];
     }),
   );
   return `${away > 0 ? `<p class="menu-note" role="status">While you were gone, your outposts earned <b>${whole(away)} Claims</b>.</p>` : ''}
@@ -619,7 +638,7 @@ function companyPage(company: CompanyState, away: number): string {
 
 function menuPage(view: MenuView, title: string, body: string): string {
   return `<section data-view="${view}" hidden>
-    <header class="menu-head"><button type="button" data-open="home">Back</button><h2>${title}</h2></header>
+    <header class="menu-head"><button type="button" data-open="home">Back</button><h2>${escapeHtml(title)}</h2></header>
     ${body}
   </section>`;
 }
@@ -633,15 +652,92 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
   o.className = 'menu';
   const upgrades = save ? Object.values(save.levels).reduce((a, b) => a + b, 0) : 0;
   const info = save
-    ? `<p class="save">Sector ${save.sector + 1}, ${SECTORS[save.sector].name}<br>${money(save.money)} · ${upgrades} upgrades</p>`
+    ? `<p class="save">Sector ${save.sector + 1}, ${escapeHtml(SECTORS[save.sector].name)}<br>${money(save.money)} · ${upgrades} upgrades</p>`
     : '';
+  const legalLinks = `<a href="./terms.html" target="_blank" rel="noopener">Read the Terms of Service</a> <a href="./privacy.html" target="_blank" rel="noopener">Read the Privacy Policy</a>`;
+  const passwordInput = (form: string, name: string, label: string, autocomplete: 'current-password' | 'new-password', hint = ''): string => {
+    const id = `${form}-${name}`;
+    const hintId = `${id}-hint`;
+    return `<label for="${id}">${label}</label>
+      <span class="pw-field">
+        <input id="${id}" name="${name}" type="password" maxlength="128" ${autocomplete === 'new-password' ? 'minlength="15"' : ''}
+          autocomplete="${autocomplete}" autocapitalize="off" spellcheck="false" required ${hint ? `aria-describedby="${hintId}"` : ''}>
+        <button type="button" data-toggle-password aria-controls="${id}" aria-pressed="false">Show</button>
+      </span>
+      ${hint ? `<small class="field-hint" id="${hintId}">${hint}</small>` : ''}`;
+  };
+  const newPasswordHint = 'At least 15 characters. A short sentence works well. Common or leaked passwords are refused.';
+  const forced = account !== null && actions.passwordChangeRequired;
+  if (forced) menuView = 'account';
   const accountPanel = account
-    ? `<div class="account-panel"><div><b>Signed in:</b> ${account.username}</div><button data-account="logout">Sign out</button><div id="pvp-stats" class="pvp-stats" role="status">Loading PvP record...</div><div class="account-status" role="status"></div></div>`
-    : `<form class="account-panel" id="account-form">
-        <label>Username <input name="username" minlength="3" maxlength="24" autocomplete="username" required></label>
-        <label>Password <input name="password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required></label>
-        <div class="account-actions"><button type="submit" data-auth="login">Sign in</button><button type="submit" data-auth="register">Create account</button></div>
-        <div class="account-status" role="status"></div>
+    ? `<div class="account-panel account-panel-signed">
+        <p class="account-who"><b>Signed in:</b> ${escapeHtml(account.username)}</p>
+        ${forced ? '<p class="account-warning" role="alert">Choose a new password to keep using this account online. Your campaign still plays offline.</p>' : ''}
+        <form class="account-subform" id="password-form">
+          <h3>Change password</h3>
+          ${passwordInput('change', 'currentPassword', 'Current password', 'current-password')}
+          ${passwordInput('change', 'newPassword', 'New password', 'new-password', newPasswordHint)}
+          <button type="submit" class="primary">Update password</button>
+          <p class="account-status" role="status"></p>
+        </form>
+        ${forced ? '' : `<div class="account-actions">
+          <button type="button" data-account="logout">Sign out</button>
+          <button type="button" data-account="logout-all">Sign out everywhere</button>
+        </div>
+        <div id="pvp-stats" class="pvp-stats" role="status">Loading PvP record...</div>
+        <button type="button" data-account="retry">Refresh PvP record</button>
+        <form class="account-subform" id="recovery-code-form">
+          <h3>New recovery code</h3>
+          <p class="field-hint">Replaces your old code. You need it to reset a forgotten password.</p>
+          ${passwordInput('code', 'password', 'Password', 'current-password')}
+          <button type="submit">Get a new code</button>
+        </form>
+        <form class="account-subform account-danger" id="delete-account-form">
+          <h3>Delete account</h3>
+          <p class="field-hint">Permanently deletes your account, cloud save and PvP record, and removes the save kept in this browser. This cannot be undone.</p>
+          ${passwordInput('delete', 'password', 'Password', 'current-password')}
+          <label for="delete-confirm">Type DELETE to confirm</label>
+          <input id="delete-confirm" name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+          <button type="submit" class="danger">Delete account permanently</button>
+        </form>`}
+        ${forced ? `<div class="account-actions"><button type="button" data-account="logout">Sign out</button></div>` : ''}
+        <p class="account-status" role="status"></p>
+      </div>`
+    : `<form class="account-panel${authForm === 'signin' ? '' : ' hidden'}" id="signin-form">
+        <h3>Sign in</h3>
+        <label for="signin-username">Username</label>
+        <input id="signin-username" name="username" minlength="3" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+        ${passwordInput('signin', 'password', 'Password', 'current-password')}
+        <button type="submit" class="primary">Sign in</button>
+        <div class="account-actions">
+          <button type="button" data-auth-form="register">Create an account</button>
+          <button type="button" data-auth-form="recover">Forgot password?</button>
+        </div>
+        <p class="account-status" role="status"></p>
+      </form>
+      <form class="account-panel${authForm === 'register' ? '' : ' hidden'}" id="register-form">
+        <h3>Create account</h3>
+        <label for="register-username">Username</label>
+        <input id="register-username" name="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autocapitalize="off" spellcheck="false" required aria-describedby="register-username-hint">
+        <small class="field-hint" id="register-username-hint">3 to 24 letters, digits or underscores. Other players see it.</small>
+        ${passwordInput('register', 'password', 'Password', 'new-password', newPasswordHint)}
+        <label class="check account-accept"><input name="accepted" type="checkbox" required aria-describedby="register-legal"> <span>I agree to the Terms of Service and Privacy Policy, and I am 13 or older.</span></label>
+        <p class="menu-legal" id="register-legal">${legalLinks}</p>
+        <button type="submit" class="primary">Create account</button>
+        <div class="account-actions"><button type="button" data-auth-form="signin">I already have an account</button></div>
+        <p class="account-status" role="status"></p>
+      </form>
+      <form class="account-panel${authForm === 'recover' ? '' : ' hidden'}" id="recover-form">
+        <h3>Reset password</h3>
+        <p class="field-hint">Use the recovery code you saved when you created the account. There is no email reset.</p>
+        <label for="recover-username">Username</label>
+        <input id="recover-username" name="username" minlength="3" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+        <label for="recover-code">Recovery code</label>
+        <input id="recover-code" name="recoveryCode" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        ${passwordInput('recover', 'newPassword', 'New password', 'new-password', newPasswordHint)}
+        <button type="submit" class="primary">Reset password</button>
+        <div class="account-actions"><button type="button" data-auth-form="signin">Back to sign in</button></div>
+        <p class="account-status" role="status"></p>
       </form>`;
   const currentSave = save ?? null;
   const quests = currentSave ? ensureDailyQuests(currentSave, utcDate()) : [];
@@ -650,16 +746,16 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     : '<p class="menu-note">Start a campaign to take on daily objectives.</p>';
   const pilotOptions = save
     ? PILOTS.filter((pilot) => save.unlockedPilots.includes(pilot.id))
-        .map((pilot) => `<option value="${pilot.id}" ${save.selectedPilot === pilot.id ? 'selected' : ''}>${pilot.name} — ${pilot.description}</option>`)
+        .map((pilot) => `<option value="${escapeHtml(pilot.id)}" ${save.selectedPilot === pilot.id ? 'selected' : ''}>${escapeHtml(pilot.name)} - ${escapeHtml(pilot.description)}</option>`)
         .join('')
-    : `<option value="prospector">Mara Venn — Balanced mining specialist.</option>`;
+    : `<option value="prospector">Mara Venn - Balanced mining specialist.</option>`;
   const skinOptions = save
     ? SHIP_SKINS.filter((skin) => save.unlockedSkins.includes(skin.id))
-        .map((skin) => `<option value="${skin.id}" ${save.selectedSkin === skin.id ? 'selected' : ''}>${skin.name}</option>`)
+        .map((skin) => `<option value="${escapeHtml(skin.id)}" ${save.selectedSkin === skin.id ? 'selected' : ''}>${escapeHtml(skin.name)}</option>`)
         .join('')
     : '<option value="industrial">Industrial</option>';
   const weaponOptions = WEAPONS.map((weapon) =>
-    `<option value="${weapon.id}" ${save?.selectedWeapon === weapon.id ? 'selected' : ''}>${weapon.name} — ${weapon.description}</option>`,
+    `<option value="${escapeHtml(weapon.id)}" ${save?.selectedWeapon === weapon.id ? 'selected' : ''}>${escapeHtml(weapon.name)} - ${escapeHtml(weapon.description)}</option>`,
   ).join('');
   const loadout = `${save ? '' : '<p class="menu-note">Start a campaign to change your loadout.</p>'}
     <div class="loadout">
@@ -668,7 +764,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
       <label>Weapon <select id="weapon-select">${weaponOptions}</select></label>
     </div>`;
   const how = `<ul class="how">
-    <li>Move, aim and fire with keyboard/mouse or on-screen touch controls</li>
+    <li>Move with movement keys; aim with mouse/touch or the aim-left/aim-right bindings; fire with your fire key</li>
     <li>Campaign sectors require both the quota and the displayed mission objective to open the next gate</li>
     <li><b>E</b> dock at the station to sell, repair and upgrade</li>
     <li><b>Q</b> pulse clears enemy shots and shoves rocks, then recharges</li>
@@ -690,6 +786,11 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
           <div class="menu-online"></div>
           <p class="menu-status" role="status"></p>
           <nav class="menu-nav" aria-label="Menu"></nav>
+          <p class="menu-legal">
+            <a href="./privacy.html" target="_blank" rel="noopener">Privacy</a>
+            <a href="./terms.html" target="_blank" rel="noopener">Terms</a>
+            <a href="./THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener">Licences</a>
+          </p>
         </section>
         ${save && expeditions ? menuPage('expedition', 'Expedition', expeditionPage(save)) : ''}
         ${save && expeditions ? menuPage('company', 'Company', companyPage(save.company, away)) : ''}
@@ -713,7 +814,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
       menuView === 'home'
         ? find(`.menu-nav [data-open="${from}"]`) ?? find('.menu-play button')
         : find(`${page} [data-buy="${lastBuy}"]:not(:disabled)`) ??
-          find(`${page} input`) ??
+          find(`${page} form:not(.hidden) input`) ??
           find(`${page} button.primary`) ??
           find(`${page} button`);
     target?.focus();
@@ -750,7 +851,15 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     pvpMode.className = 'pvp-mode';
     pvpMode.setAttribute('aria-label', 'PvP matchmaking mode');
     pvpMode.innerHTML = '<option value="casual">Casual</option><option value="ranked">Ranked season</option>';
-    const pvp = button('.menu-online', 'Casual PvP', () => actions.pvp(pvpMode.value === 'ranked'));
+    const pvp = button('.menu-online', 'Casual PvP', () => {
+      if (actions.passwordChangeRequired) {
+        open('account');
+        setAccountStatus(o, 'Change your password before joining PvP.');
+        return;
+      }
+      actions.pvp(pvpMode.value === 'ranked');
+    });
+    pvp.disabled = actions.passwordChangeRequired;
     pvpMode.addEventListener('change', () => {
       pvp.textContent = pvpMode.value === 'ranked' ? 'Ranked PvP' : 'Casual PvP';
     });
@@ -798,23 +907,168 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
       actions.buyCompany(lastBuy as CompanyUpgradeId);
     });
   });
-  o.querySelector('[data-account="logout"]')?.addEventListener('click', () => {
-    void actions.signOut().catch((error: unknown) => setAccountStatus(o, error));
-  });
-  const form = o.querySelector<HTMLFormElement>('#account-form');
-  form?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
-    const data = new FormData(form);
-    const username = String(data.get('username') ?? '').trim();
-    const password = String(data.get('password') ?? '');
-    // a successful sign-in redraws the menu, which should land on the home page
-    menuView = 'home';
-    void actions.authenticate(username, password, submitter?.dataset.auth === 'register').catch((error: unknown) => {
-      menuView = 'account';
-      setAccountStatus(o, error);
+  // a form stays disabled while its request runs, so a second click cannot submit it twice
+  const run = (form: HTMLElement, task: () => Promise<unknown>): void => {
+    const fields = Array.from(form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button'));
+    if (fields.some((field) => field.disabled)) return;
+    for (const field of fields) field.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    void task()
+      .catch((error: unknown) => setAccountStatus(o, error))
+      .finally(() => {
+        for (const field of fields) field.disabled = false;
+        form.removeAttribute('aria-busy');
+      });
+  };
+  const field = (form: HTMLFormElement, name: string): string => String(new FormData(form).get(name) ?? '');
+  const showRecoveryCode = (code: string, intro: string): void => {
+    showOverlay(
+      'SAVE YOUR RECOVERY CODE',
+      `${escapeHtml(intro)} This code is the only way to reset a forgotten password. It is shown once and there is no email reset, so store it somewhere safe now.`,
+      [{ label: 'I have saved it', primary: true, onClick: actions.refresh }],
+      `<div class="recovery-code"><textarea readonly rows="2" aria-label="Recovery code" spellcheck="false">${escapeHtml(code)}</textarea><button type="button" data-copy-code>Copy</button></div>
+      <p class="recovery-copy-status" role="status"></p>`,
+    );
+    const box = overlayEl;
+    const input = box?.querySelector<HTMLTextAreaElement>('.recovery-code textarea');
+    const status = box?.querySelector<HTMLElement>('.recovery-copy-status');
+    const copyByHand = (): void => {
+      input?.select();
+      if (status) status.textContent = 'Press Ctrl+C (or Cmd+C) to copy the selected code.';
+    };
+    box?.querySelector('[data-copy-code]')?.addEventListener('click', () => {
+      if (!navigator.clipboard) {
+        copyByHand();
+        return;
+      }
+      navigator.clipboard.writeText(code).then(
+        () => {
+          if (status) status.textContent = 'Copied to the clipboard.';
+        },
+        copyByHand,
+      );
+    });
+  };
+  o.querySelectorAll<HTMLButtonElement>('[data-toggle-password]').forEach((toggle) => {
+    toggle.setAttribute('aria-label', 'Show password');
+    toggle.addEventListener('click', () => {
+      const input = o.querySelector<HTMLInputElement>(`#${toggle.getAttribute('aria-controls') ?? ''}`);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggle.textContent = show ? 'Hide' : 'Show';
+      toggle.setAttribute('aria-pressed', String(show));
+      toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
   });
+  o.querySelectorAll<HTMLButtonElement>('[data-auth-form]').forEach((switcher) => {
+    switcher.addEventListener('click', () => {
+      authForm = switcher.dataset.authForm as AuthForm;
+      for (const [name, id] of [['signin', 'signin-form'], ['register', 'register-form'], ['recover', 'recover-form']] as const) {
+        o.querySelector(`#${id}`)?.classList.toggle('hidden', name !== authForm);
+      }
+      o.querySelector<HTMLElement>(`#${authForm}-form input`)?.focus();
+    });
+  });
+  o.querySelectorAll<HTMLButtonElement>('[data-account="logout"]').forEach((button) => {
+    button.addEventListener('click', () => run(button.parentElement as HTMLElement, actions.signOut));
+  });
+  o.querySelector<HTMLButtonElement>('[data-account="logout-all"]')?.addEventListener('click', (event) => {
+    run((event.currentTarget as HTMLElement).parentElement as HTMLElement, actions.signOutEverywhere);
+  });
+  o.querySelector('[data-account="retry"]')?.addEventListener('click', actions.refresh);
+
+  const passwordForm = o.querySelector<HTMLFormElement>('#password-form');
+  passwordForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const currentPassword = field(passwordForm, 'currentPassword');
+    const newPassword = field(passwordForm, 'newPassword');
+    const problem = newPasswordProblem(newPassword);
+    if (problem) return setAccountStatus(o, problem);
+    run(passwordForm, () => actions.changePassword(currentPassword, newPassword));
+  });
+  const recoveryCodeForm = o.querySelector<HTMLFormElement>('#recovery-code-form');
+  recoveryCodeForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const password = field(recoveryCodeForm, 'password');
+    run(recoveryCodeForm, async () => {
+      const code = await actions.rotateRecoveryCode(password);
+      showRecoveryCode(code, 'Your old recovery code no longer works.');
+    });
+  });
+  const deleteForm = o.querySelector<HTMLFormElement>('#delete-account-form');
+  deleteForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const password = field(deleteForm, 'password');
+    if (field(deleteForm, 'confirm').trim() !== 'DELETE') return setAccountStatus(o, 'Type DELETE in capitals to confirm.');
+    run(deleteForm, () => actions.deleteAccount(password));
+  });
+
+  const signinForm = o.querySelector<HTMLFormElement>('#signin-form');
+  signinForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const username = field(signinForm, 'username').trim();
+    const password = field(signinForm, 'password');
+    // a successful sign-in redraws the menu, which should land on the home page
+    menuView = 'home';
+    run(signinForm, async () => {
+      try {
+        await actions.authenticate(username, password, false, false);
+      } catch (error) {
+        menuView = 'account';
+        throw error;
+      }
+    });
+  });
+  const registerForm = o.querySelector<HTMLFormElement>('#register-form');
+  registerForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const username = field(registerForm, 'username').trim();
+    const password = field(registerForm, 'password');
+    const problem = newPasswordProblem(password);
+    if (problem) return setAccountStatus(o, problem);
+    if (field(registerForm, 'accepted') !== 'on') {
+      return setAccountStatus(o, 'To create an account, agree to the Terms and Privacy Policy and confirm you are 13 or older.');
+    }
+    menuView = 'home';
+    run(registerForm, async () => {
+      try {
+        const result = await actions.authenticate(username, password, true, true);
+        authForm = 'signin';
+        if (result.recoveryCode) showRecoveryCode(result.recoveryCode, 'Your account is ready.');
+      } catch (error) {
+        menuView = 'account';
+        throw error;
+      }
+    });
+  });
+  const recoverForm = o.querySelector<HTMLFormElement>('#recover-form');
+  recoverForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const username = field(recoverForm, 'username').trim();
+    const recoveryCode = field(recoverForm, 'recoveryCode').trim();
+    const newPassword = field(recoverForm, 'newPassword');
+    const problem = newPasswordProblem(newPassword);
+    if (problem) return setAccountStatus(o, problem);
+    menuView = 'home';
+    run(recoverForm, async () => {
+      try {
+        const result = await actions.recoverAccount(username, recoveryCode, newPassword);
+        authForm = 'signin';
+        showRecoveryCode(result.recoveryCode, 'Your password is reset and every other session was signed out. Your old code is used up, so here is a new one.');
+      } catch (error) {
+        menuView = 'account';
+        throw error;
+      }
+    });
+  });
+  if (actions.retry) {
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = 'Try again';
+    retry.addEventListener('click', actions.retry);
+    o.querySelector('.menu-status')?.after(retry);
+  }
   root().appendChild(o);
   overlayEl = o;
   if (notice) {
@@ -832,13 +1086,15 @@ function dailyQuestRow(quest: DailyQuest, save: SaveData): string {
   const current = Math.min(quest.target, Math.floor(save.dailyProgress[quest.metric]));
   const claimed = save.claimedDaily.includes(quest.id);
   const ready = current >= quest.target && !claimed;
-  return `<div class="daily-quest"><span>${quest.description}</span><small>${current}/${quest.target} · ${money(quest.reward)}</small>
-    <button data-claim="${quest.id}" ${ready ? '' : 'disabled'}>${claimed ? 'CLAIMED' : 'CLAIM'}</button></div>`;
+  return `<div class="daily-quest"><span>${escapeHtml(quest.description)}</span><small>${current}/${quest.target} · ${money(quest.reward)}</small>
+    <button data-claim="${escapeHtml(quest.id)}" ${ready ? '' : 'disabled'}>${claimed ? 'CLAIMED' : 'CLAIM'}</button></div>`;
 }
 
 function setAccountStatus(rootElement: HTMLElement, error: unknown): void {
-  const status = rootElement.querySelector<HTMLElement>('.account-status');
-  if (status) status.textContent = typeof error === 'string' ? error : error instanceof Error ? error.message : 'Account request failed.';
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : 'Account request failed.';
+  rootElement.querySelectorAll<HTMLElement>('.account-status').forEach((status) => {
+    status.textContent = message;
+  });
 }
 
 function pips(level: number, max: number): string {
@@ -880,8 +1136,8 @@ function pump(act: 'refuel' | 'repair', have: number, max: number, cost: number,
   return `<div class="pump ${act}${low ? ' low' : ''}">
     ${art(shopArt(fuel ? 'fuel' : 'patch'))}
     <div class="gauge">
-      <div class="gauge-head"><b>${name}</b><span>${Math.ceil(have)} / ${max}</span>${low ? `<em>Low ${name.toLowerCase()}</em>` : ''}</div>
-      <div class="track" role="meter" aria-label="${name}" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${Math.ceil(have)}"><i style="width:${Math.max(0, Math.min(100, share * 100))}%"></i></div>
+      <div class="gauge-head"><b>${escapeHtml(name)}</b><span>${Math.ceil(have)} / ${max}</span>${low ? `<em>Low ${name.toLowerCase()}</em>` : ''}</div>
+      <div class="track" role="meter" aria-label="${escapeHtml(name)}" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${Math.ceil(have)}"><i style="width:${Math.max(0, Math.min(100, share * 100))}%"></i></div>
     </div>
     <button class="buy" data-act="${act}" ${missing > 0 && money_ >= 1 ? '' : 'disabled'}>${label}</button>
   </div>`;
@@ -922,11 +1178,11 @@ function renderShop(): void {
       const ev = api.market.events.find((e) => e.ore === o);
       return `<li class="item">
         ${art(oreIcon(o, ''))}
-        <h3>${ORES[o].name}</h3>
+        <h3>${escapeHtml(ORES[o].name)}</h3>
         <p class="price">${money(p)} <small>each</small></p>
-        <p class="info"><em class="${cls}">${trend}</em>${ev ? `<span class="evtag">${ev.label.split(':')[0]}</span>` : ''}</p>
+        <p class="info"><em class="${cls}">${trend}</em>${ev ? `<span class="evtag">${escapeHtml(ev.label.split(':')[0])}</span>` : ''}</p>
         <p class="info">In hold: ${cargo[o]}</p>
-        <button class="buy" data-act="sell" data-id="${o}" ${cargo[o] ? '' : 'disabled'}>${cargo[o] ? `Sell for ${money(p * cargo[o])}` : 'Nothing to sell'}</button>
+        <button class="buy" data-act="sell" data-id="${escapeHtml(o)}" ${cargo[o] ? '' : 'disabled'}>${cargo[o] ? `Sell for ${money(p * cargo[o])}` : 'Nothing to sell'}</button>
       </li>`;
     }).join('');
     body = `
@@ -941,11 +1197,11 @@ function renderShop(): void {
       const label = maxed ? 'Maxed' : can ? 'Buy' : save.money < cost ? `Need ${money(cost - save.money)} more` : 'Locked';
       return `<li class="item">
         ${art(shopArt(u.id))}
-        <h3>${u.name}</h3>
-        <p class="info">${u.desc}</p>
+        <h3>${escapeHtml(u.name)}</h3>
+        <p class="info">${escapeHtml(u.desc)}</p>
         <p class="level">Level ${lvl} / ${u.max} ${pips(lvl, u.max)}</p>
         <p class="price">${maxed ? 'Sold out' : money(cost)}</p>
-        <button class="buy" data-act="buy" data-id="${u.id}" aria-label="${label} ${u.name}" ${can ? '' : 'disabled'}>${label}</button>
+        <button class="buy" data-act="buy" data-id="${escapeHtml(u.id)}" aria-label="${escapeHtml(label)} ${escapeHtml(u.name)}" ${can ? '' : 'disabled'}>${label}</button>
       </li>`;
     }).join('');
     body = `<ul class="shelf">${items}</ul>`;
@@ -961,14 +1217,14 @@ function renderShop(): void {
             : `<button class="buy" disabled>${have} / ${c.qty} in hold</button>`;
       return `<li class="item">
         ${art(oreIcon(c.ore, ''))}
-        <h3>${c.qty} ${ORES[c.ore].name}</h3>
+        <h3>${c.qty} ${escapeHtml(ORES[c.ore].name)}</h3>
         <p class="price">Pays ${money(c.reward)}</p>
         <p class="info">Time left ${mmss(left)}</p>
         ${btn}
       </li>`;
     };
     const shelf = (list: Contract[], mode: 'active' | 'offer', none: string): string =>
-      list.length ? `<ul class="shelf">${list.map((c) => card(c, mode)).join('')}</ul>` : `<p class="note">${none}</p>`;
+      list.length ? `<ul class="shelf">${list.map((c) => card(c, mode)).join('')}</ul>` : `<p class="note">${escapeHtml(none)}</p>`;
     body = `
       <div class="sub-h">Accepted (${act.length} / 2)</div>
       ${shelf(act, 'active', 'No accepted contracts.')}
@@ -987,13 +1243,13 @@ function renderShop(): void {
         ? `Quota: ${money(info.goal - info.earned)} more`
         : `Mission: ${mission.description} (${mission.progress}/${mission.target})`;
   const html = `
-    <div class="wt"><span>HOME STATION - ${info.name.toUpperCase()}</span><div class="funds"><label>CASH</label><b class="lcd">${money(save.money)}</b></div></div>
+    <div class="wt"><span>HOME STATION - ${escapeHtml(info.name.toUpperCase())}</span><div class="funds"><label>CASH</label><b class="lcd">${money(save.money)}</b></div></div>
     <div class="wb">
       ${service}
-      <div class="tabs">${TABS.map((t) => `<button class="tab ${t.id === tab ? 'on' : ''}" data-act="tab" data-id="${t.id}" aria-pressed="${t.id === tab}">${t.label}</button>`).join('')}</div>
+      <div class="tabs">${TABS.map((t) => `<button class="tab ${t.id === tab ? 'on' : ''}" data-act="tab" data-id="${escapeHtml(t.id)}" aria-pressed="${t.id === tab}">${escapeHtml(t.label)}</button>`).join('')}</div>
       <div class="tabbody">${body}</div>
       <div class="statusbar">
-        <div class="quota"><span>${info.quotaLabel}</span><div class="track goal"><i style="width:${pct}%"></i></div><span>${money(info.earned)} / ${money(info.goal)}</span><span class="gate">${mission.complete ? 'Mission complete - ' : ''}${gate}</span></div>
+        <div class="quota"><span>${escapeHtml(info.quotaLabel)}</span><div class="track goal"><i style="width:${pct}%"></i></div><span>${money(info.earned)} / ${money(info.goal)}</span><span class="gate">${mission.complete ? 'Mission complete - ' : ''}${escapeHtml(gate)}</span></div>
         <button class="primary" data-act="launch">Launch (E)</button>
       </div>
     </div>`;

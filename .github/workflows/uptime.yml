@@ -1,0 +1,30 @@
+name: Uptime Check
+
+# Every 6 hours, read-only: GET the site and GET /api/live. A failed run emails the repository owner (the default for
+# failed workflow runs). Scheduled runs only happen on the default branch, and GitHub pauses them after 60 days
+# without repository activity. Each run wakes the free API server, which uses some of its monthly hours.
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Each address falls back to what the repository already has: the Pages address of this repository, and the
+      # VITE_API_URL variable. If neither is known the step says it checked nothing.
+      - name: Check the site and /api/live
+        run: node scripts/smoke.mjs
+        env:
+          SITE_URL: ${{ vars.UPTIME_SITE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+          API_LIVE_URL: ${{ vars.UPTIME_API_LIVE_URL || vars.API_LIVE_URL }}
+          API_BASE_URL: ${{ vars.VITE_API_URL }}

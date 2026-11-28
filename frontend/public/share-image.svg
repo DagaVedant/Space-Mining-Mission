@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07090c" />
+      <stop offset="100%" stop-color="#121824" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)" />
+  <g opacity="0.4" fill="#2f3b4f">
+    <circle cx="150" cy="130" r="26" />
+    <circle cx="300" cy="560" r="18" />
+    <circle cx="950" cy="180" r="34" />
+    <circle cx="1080" cy="480" r="22" />
+  </g>
+  <g transform="translate(930 60)">
+    <path d="M120 18l90 55v104l-90 55-90-55V73z" fill="#e8832a" stroke="#0a0b0d" stroke-width="10" />
+    <circle cx="120" cy="125" r="34" fill="#ffd27a" />
+  </g>
+  <text x="96" y="400" fill="#f2f2f2" font-size="88" font-family="Consolas, 'Lucida Console', 'Courier New', monospace">
+    ASTEROID BREAKER
+  </text>
+  <text x="96" y="470" fill="#d0d6de" font-size="44" font-family="Segoe UI, Arial, sans-serif">
+    Mine the belt. Upgrade your ship. Fight online.
+  </text>
+</svg>

@@ -1,4 +1,16 @@
-export type ControlAction = 'up' | 'down' | 'left' | 'right' | 'fire' | 'boost' | 'interact' | 'pause' | 'mute' | 'pulse';
+export type ControlAction =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'fire'
+  | 'boost'
+  | 'interact'
+  | 'pause'
+  | 'mute'
+  | 'pulse'
+  | 'aimLeft'
+  | 'aimRight';
 
 export interface GameSettings {
   aimSensitivity: number;
@@ -29,6 +41,8 @@ const DEFAULTS: GameSettings = {
     pause: 'ESC',
     mute: 'M',
     pulse: 'Q',
+    aimLeft: 'J',
+    aimRight: 'L',
   },
 };
 

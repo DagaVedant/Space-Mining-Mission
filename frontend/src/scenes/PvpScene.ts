@@ -1,7 +1,10 @@
 import Phaser from 'phaser';
 import { fillDisc, strokeRing } from '../draw';
-import { buildTextures } from '../art';
+import { buildTextures, ensureShipTextures } from '../art';
+import { turnAim, type AimSource } from '../aim';
 import { accountToken, websocketUrl } from '../cloud';
+import { SHIP_SKINS } from '../data';
+import { MAX_RECONNECTS, ReconnectBudget } from '../reconnect';
 import { loadSettings, type GameSettings } from '../settings';
 import { session } from '../session';
 import { mountTouchControls, type TouchControls } from '../touch';
@@ -25,6 +28,7 @@ interface RemoteProjectile {
 interface PvPMessage {
   type: string;
   message?: string;
+  code?: string;
   username?: string;
   matchId?: string;
   playerId?: string;
@@ -64,6 +68,10 @@ export class PvpScene extends Phaser.Scene {
   private touch!: TouchControls;
   private queueTimeout: Phaser.Time.TimerEvent | null = null;
   private pingTimer: Phaser.Time.TimerEvent | null = null;
+  private reconnectTimer: Phaser.Time.TimerEvent | null = null;
+  private reconnects = new ReconnectBudget();
+  private keyboardAim = 0;
+  private aimSource: AimSource = 'pointer';
 
   constructor() {
     super('PvP');
@@ -86,7 +94,13 @@ export class PvpScene extends Phaser.Scene {
 
   create(): void {
     this.settings = loadSettings();
+    this.ended = false;
+    this.localId = '';
+    this.opponent = '';
+    this.reconnects.reset();
+    this.sendTick = 0;
     buildTextures(this);
+    ensureShipTextures(this, SHIP_SKINS.map((skin) => skin.id));
     this.cameras.main.setBackgroundColor(0x07090c);
     this.physics.world.setBounds(0, 0, this.world.width, this.world.height);
     this.centreArena();
@@ -116,8 +130,9 @@ export class PvpScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(20);
+    const b = this.settings.bindings;
     this.add
-      .text(this.scale.width / 2, this.scale.height - 30, 'Move | Mouse aim | Click / configured fire to shoot | Esc leave | R rematch', {
+      .text(this.scale.width / 2, this.scale.height - 30, `${b.up}${b.left}${b.down}${b.right} move | Mouse or ${b.aimLeft}/${b.aimRight} aim | ${b.fire} or click fire | ${b.pause} leave`, {
         fontFamily: 'Bahnschrift, "Segoe UI", system-ui, sans-serif',
         fontSize: '16px',
         color: '#c6c6c6',
@@ -135,6 +150,10 @@ export class PvpScene extends Phaser.Scene {
       Phaser.Input.Keyboard.Key
     >;
     this.keys[this.settings.bindings.pause]?.on('down', this.leave, this);
+    this.aimSource = 'pointer';
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.wasTouch) this.aimSource = 'pointer';
+    });
     this.touch = mountTouchControls();
     const dockButton = document.querySelector<HTMLElement>('#touch-controls [data-touch="interact"]');
     if (dockButton) dockButton.style.display = 'none';
@@ -173,20 +192,82 @@ export class PvpScene extends Phaser.Scene {
       this.fail(error instanceof Error ? error.message : 'Unable to open the PvP connection.');
       return;
     }
-    this.socket.addEventListener('open', () => {
+    const socket = this.socket;
+    socket.addEventListener('open', () => {
       this.connection.setText('Connected · measuring ping').setColor('#80cf88');
       this.send({ type: 'authenticate', token });
+      this.pingTimer?.remove(false);
       this.pingTimer = this.time.addEvent({
         delay: 2000,
         loop: true,
         callback: () => this.send({ type: 'ping', sentAt: performance.now() }),
       });
     });
-    this.socket.addEventListener('message', (event) => this.onMessage(String(event.data)));
-    this.socket.addEventListener('error', () => this.fail('PvP connection failed. Check that the backend is online.'));
-    this.socket.addEventListener('close', (event) => {
-      if (!this.ended && event.code !== 1000) this.fail('Disconnected from the PvP server.');
+    socket.addEventListener('message', (event) => this.onMessage(String(event.data)));
+    socket.addEventListener('error', () => {
+      if (this.socket === socket) this.connection.setText('Connection error').setColor('#ff8277');
     });
+    socket.addEventListener('close', (event) => {
+      if (this.socket === socket && !this.ended && event.code !== 1000) this.scheduleReconnect('Disconnected from the PvP server.');
+    });
+  }
+
+  private scheduleReconnect(reason: string): void {
+    this.pingTimer?.remove(false);
+    this.pingTimer = null;
+    const wait = this.reconnects.take();
+    if (wait === null) {
+      this.fail(`${reason} The server could not be reached.`);
+      return;
+    }
+    this.connection.setText(`Reconnecting in ${Math.round(wait / 1000)}s...`).setColor('#f0ce72');
+    this.status.setText(`${reason} Reconnecting, attempt ${this.reconnects.attempt} of ${MAX_RECONNECTS}.`);
+    this.clearMatch();
+    this.reconnectTimer?.remove(false);
+    this.reconnectTimer = this.time.delayedCall(wait, () => {
+      this.reconnectTimer = null;
+      if (!this.ended) this.connect();
+    });
+  }
+
+  private retryConnection(): void {
+    this.unbindEndKeys();
+    this.ended = false;
+    this.reconnects.reset();
+    this.reconnectTimer?.remove(false);
+    this.reconnectTimer = null;
+    const old = this.socket;
+    this.socket = null;
+    old?.close(1000, 'retry');
+    this.clearMatch();
+    this.status.setText('Connecting to the battle network...');
+    this.connection.setText('Connecting...').setColor('#dedede');
+    this.connect();
+  }
+
+  private clearMatch(): void {
+    this.localId = '';
+    this.opponent = '';
+    for (const view of this.ships.values()) {
+      view.sprite.destroy();
+      view.label.destroy();
+      view.bar.destroy();
+    }
+    this.ships.clear();
+    this.shots?.clear();
+  }
+
+  /** Enter (and the pause key) leave; R runs the given action. Bound once per end screen. */
+  private bindEndKeys(onR: () => void): void {
+    this.unbindEndKeys();
+    this.keys.ENTER.once('down', this.leave, this);
+    this.keys.R.once('down', onR, this);
+  }
+
+  private unbindEndKeys(): void {
+    this.keys?.ENTER.off('down', this.leave, this);
+    this.keys?.R.off('down', this.rematch, this);
+    this.keys?.R.off('down', this.retryConnection, this);
   }
 
   private onMessage(raw: string): void {
@@ -198,6 +279,8 @@ export class PvpScene extends Phaser.Scene {
       return;
     }
     if (message.type === 'authenticated') {
+      // the server accepted this socket and the token; an open socket alone proves nothing
+      this.reconnects.reset();
       this.status.setText(`Signed in as ${message.username ?? 'pilot'} · finding an opponent...`);
       this.send({ type: 'queue', ranked: session.pvpRanked });
     } else if (message.type === 'queued') {
@@ -211,8 +294,8 @@ export class PvpScene extends Phaser.Scene {
         if (this.localId || this.ended) return;
         this.send({ type: 'leave-queue' });
         this.ended = true;
-        this.status.setText('Queue timed out · Press Enter or Esc to return.');
-        this.keys.ENTER.once('down', this.leave, this);
+        this.status.setText('No opponent found - R: search again | Enter or Esc: return');
+        this.bindEndKeys(this.rematch);
       });
     } else if (message.type === 'match-found') {
       this.queueTimeout?.remove(false);
@@ -248,10 +331,13 @@ export class PvpScene extends Phaser.Scene {
       this.status.setText(
         `${message.reason === 'opponent-disconnected' ? 'Rival disconnected - you win.' : won ? 'VICTORY' : 'DEFEAT'}${rating} · Enter: menu | R: rematch`,
       );
-      this.keys.ENTER.once('down', this.leave, this);
-      this.keys.R.once('down', this.rematch, this);
+      this.bindEndKeys(this.rematch);
     } else if (message.type === 'error') {
-      this.fail(message.message ?? 'PvP server rejected the request.');
+      this.fail(
+        message.code === 'password_change_required'
+          ? 'Password change required before joining PvP.'
+          : (message.message ?? 'PvP server rejected the request.'),
+      );
     } else if (message.type === 'pong' && typeof message.sentAt === 'number') {
       const rtt = Math.max(0, Math.round(performance.now() - message.sentAt));
       const quality = rtt < 120 ? 'Good' : rtt < 250 ? 'Fair' : 'Poor';
@@ -300,6 +386,7 @@ export class PvpScene extends Phaser.Scene {
     if (this.ended || !this.localId || this.socket?.readyState !== WebSocket.OPEN) return;
     this.sendTick += delta;
     if (this.sendTick < 50) return;
+    const elapsed = this.sendTick / 1000;
     this.sendTick = 0;
     const keys = this.keys;
     let ax = Number(this.actionDown('right') || keys.RIGHT.isDown) - Number(this.actionDown('left') || keys.LEFT.isDown);
@@ -314,7 +401,17 @@ export class PvpScene extends Phaser.Scene {
     const ship = this.ships.get(this.localId)?.sprite;
     const pointer = this.input.activePointer;
     let aim = ship?.rotation ?? 0;
-    if (ship) {
+    const aimLeft = this.actionDown('aimLeft');
+    const aimRight = this.actionDown('aimRight');
+    if (aimLeft !== aimRight && this.aimSource !== 'keys') {
+      this.aimSource = 'keys';
+      this.keyboardAim = aim;
+    }
+    if (this.aimSource === 'keys') {
+      // the server echoes rotation a tick late, so the keys turn a local angle instead of the sprite's
+      this.keyboardAim = turnAim(this.keyboardAim, aimLeft, aimRight, elapsed, this.settings.aimSensitivity);
+      aim = this.keyboardAim;
+    } else if (ship) {
       const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       aim = Math.atan2(worldPoint.y - ship.y, worldPoint.x - ship.x);
     }
@@ -329,7 +426,7 @@ export class PvpScene extends Phaser.Scene {
     });
   }
 
-  private actionDown(action: 'up' | 'down' | 'left' | 'right' | 'fire' | 'boost'): boolean {
+  private actionDown(action: 'up' | 'down' | 'left' | 'right' | 'fire' | 'boost' | 'aimLeft' | 'aimRight'): boolean {
     return this.keys[this.settings.bindings[action]]?.isDown ?? false;
   }
 
@@ -337,10 +434,16 @@ export class PvpScene extends Phaser.Scene {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
+  /** Stops the match and any reconnecting; the player retries with R or leaves. */
   private fail(message: string): void {
+    this.ended = true;
+    this.reconnectTimer?.remove(false);
+    this.reconnectTimer = null;
+    this.pingTimer?.remove(false);
+    this.pingTimer = null;
     this.connection?.setText('Connection lost').setColor('#ff8277');
-    this.status?.setText(`${message} · Press Enter or Esc to return.`);
-    this.keys?.ENTER.once('down', this.leave, this);
+    this.status?.setText(`${message} - R: retry | Enter or Esc: return`);
+    if (this.keys) this.bindEndKeys(this.retryConnection);
   }
 
   private leave(): void {
@@ -352,15 +455,13 @@ export class PvpScene extends Phaser.Scene {
 
   private rematch(): void {
     if (!this.ended) return;
-    this.ended = false;
-    this.localId = '';
-    this.opponent = '';
-    for (const view of this.ships.values()) {
-      view.sprite.destroy();
-      view.label.destroy();
-      view.bar.destroy();
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      this.retryConnection();
+      return;
     }
-    this.ships.clear();
+    this.unbindEndKeys();
+    this.ended = false;
+    this.clearMatch();
     this.status.setText('Searching for a pilot...');
     this.send({ type: 'queue', ranked: session.pvpRanked });
   }
@@ -373,6 +474,8 @@ export class PvpScene extends Phaser.Scene {
     this.queueTimeout = null;
     this.pingTimer?.remove(false);
     this.pingTimer = null;
+    this.reconnectTimer?.remove(false);
+    this.reconnectTimer = null;
     this.socket?.close(1000, 'scene-shutdown');
     this.socket = null;
     this.touch?.destroy();

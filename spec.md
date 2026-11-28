@@ -1,6 +1,6 @@
-# Asteroid Breaker - spec
+# Asteroid Breaker - current spec
 
-Replaces the previous game (Vulture) in this repo. Phaser 3 + TypeScript + Vite browser client deployed to GitHub Pages, with a separately hosted Java backend for cloud saves and online PvP.
+Current baseline: Phaser 3 + TypeScript + Vite frontend on GitHub Pages, with a separately hosted Java backend for cloud saves and online PvP. This file supersedes older planning notes.
 
 ## Concept
 A tycoon / space-shooter hybrid. Fly a mining ship around a large scrolling asteroid sector, shoot rocks apart, collect ore, sell it at your home station at fluctuating market prices, and reinvest in ship upgrades, auto-mining drones and station defenses. The home screen offers PvP dogfights or the solo AI campaign.
@@ -40,4 +40,8 @@ Hybrid art pipeline: asteroids, pirates, drones, stations, hazards, particles an
 Monetization and social/clan systems. The old game's Java backend and Vulture assets are removed.
 
 ## Verification
-Pure game logic (market, upgrades, contracts, save migration, daily quests, sector progress) is unit-tested with Vitest. Backend account/save/PvP flows are tested with JUnit against Postgres. Frontend lint/build and backend tests must pass; playtest in the browser; GitHub Pages deploys from main and the backend is deployed separately.
+Pure game logic (market, upgrades, contracts, save migration, daily quests, sector progress) is unit-tested with Vitest. Backend account/save/PvP flows are tested with JUnit against Postgres. Frontend lint/test/build and backend build/tests must pass in CI before Pages deploy runs on `main`. Post-deploy smoke checks run against the deployed site and `GET /api/live`.
+
+## Release operations
+
+Frontend and backend changes that alter online contracts, auth/session behavior, or save compatibility must be deployed together in one coordinated rollout window (backend first, frontend second, smoke checks third). Operational runbooks are in `docs/`.

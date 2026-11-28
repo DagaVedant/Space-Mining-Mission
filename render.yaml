@@ -6,7 +6,8 @@ services:
     plan: free
     region: virginia
     rootDir: backend
-    healthCheckPath: /api/health
+    # /api/live does not touch the database: with /api/health a database outage would make Render restart a healthy server
+    healthCheckPath: /api/live
     envVars:
       - key: ALLOWED_ORIGINS
         value: https://dagavedant.github.io

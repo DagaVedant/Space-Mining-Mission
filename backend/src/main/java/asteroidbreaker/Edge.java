@@ -15,7 +15,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /** What the Express middleware did before any route: helmet, CORS and the JSON body parser. */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 10)
 class Edge extends OncePerRequestFilter {
     /** Request attribute holding the parsed JSON body (an object or array), if there was one. */
     static final String BODY = "asteroidbreaker.body";
@@ -35,6 +35,7 @@ class Edge extends OncePerRequestFilter {
         Map.entry("X-Content-Type-Options", "nosniff"),
         Map.entry("X-DNS-Prefetch-Control", "off"),
         Map.entry("X-Download-Options", "noopen"),
+        Map.entry("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()"),
         Map.entry("X-Frame-Options", "SAMEORIGIN"),
         Map.entry("X-Permitted-Cross-Domain-Policies", "none"),
         Map.entry("X-XSS-Protection", "0"));
@@ -57,7 +58,7 @@ class Edge extends OncePerRequestFilter {
             response.setHeader("Access-Control-Allow-Origin", origin);
             response.setHeader("Vary", "Origin");
             response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-            response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+            response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         }
         if (request.getMethod().equals("OPTIONS")) {
             if (hasOrigin && !allowed) {

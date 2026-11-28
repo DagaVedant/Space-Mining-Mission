@@ -25,6 +25,13 @@
   --pix: 'VT323', 'Lucida Console', 'Courier New', monospace;
 }
 
+/* served with the game, so no request goes to a font host (licence: THIRD-PARTY-NOTICES.txt) */
+@font-face {
+  font-family: 'VT323';
+  src: url('./fonts/VT323-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
 * {
   box-sizing: border-box;
   border-radius: 0;
@@ -40,6 +47,72 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: none;
   font-smooth: never;
+}
+
+/* page-level notices: loading, offline or waking server, and errors */
+#startup-state,
+#network-state,
+#error-state,
+.noscript {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 16px;
+  line-height: 1.35;
+  color: #fff;
+  background: #10151d;
+  border: 2px solid #000;
+  box-shadow:
+    inset 2px 2px 0 #3a4352,
+    inset -2px -2px 0 #05070a;
+}
+#startup-state {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+#startup-state p,
+#error-state p {
+  margin: 0;
+}
+#startup-state.fatal,
+#error-state {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  background: #4a1414;
+}
+#startup-state[hidden],
+#network-state[hidden] {
+  display: none;
+}
+#network-state {
+  top: max(8px, env(safe-area-inset-top));
+  z-index: 210;
+}
+#error-state {
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 220;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  text-align: left;
+}
+.noscript {
+  top: 40%;
+}
+#startup-state button,
+#error-state button {
+  min-height: 44px;
+}
+#startup-state :focus-visible,
+#error-state :focus-visible,
+.touch-actions :focus-visible {
+  outline-color: #fff;
 }
 
 #stage {
@@ -135,16 +208,23 @@ button {
     inset -2px -2px 0 var(--btn-lo);
 }
 button:hover:not(:disabled) {
-  background: #7e87a8;
+  background: #5d6688;
 }
 button:active:not(:disabled) {
   box-shadow:
     inset 2px 2px 0 var(--btn-lo),
     inset -2px -2px 0 var(--btn-hi);
 }
-button:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 1px;
+/* black reads on the grey panels where most controls live; dark surfaces switch it to white */
+:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: 2px;
+}
+a {
+  color: #0d3768;
+}
+a:hover {
+  color: #1a4f94;
 }
 button:disabled {
   color: #a0a0a0;
@@ -156,13 +236,19 @@ button:disabled {
   cursor: default;
 }
 button.primary {
-  background: #4f8f35;
+  background: #3c7a28;
   box-shadow:
-    inset 2px 2px 0 #7cc15a,
-    inset -2px -2px 0 #2f5c1d;
+    inset 2px 2px 0 #6bb04b,
+    inset -2px -2px 0 #24501a;
 }
 button.primary:hover:not(:disabled) {
-  background: #5fa642;
+  background: #2f6a1e;
+}
+button.danger:not(:disabled) {
+  background: #9b2c2c;
+  box-shadow:
+    inset 2px 2px 0 #c95a5a,
+    inset -2px -2px 0 #5c1515;
 }
 button.primary:disabled {
   background: #565656;
@@ -649,7 +735,7 @@ td em.down {
   margin-top: 1em;
 }
 .tally small {
-  color: #555;
+  color: #444;
 }
 
 /* ---- menu ---- */
@@ -761,15 +847,110 @@ td em.down {
 .loadout,
 .account-panel {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
+  grid-template-columns: 1fr;
   gap: 0.6em 0.7em;
 }
-.loadout {
-  grid-template-columns: 1fr;
+.account-panel {
+  gap: 0.35em;
 }
-.loadout label,
-.account-panel label {
+.account-panel h3 {
+  margin: 0 0 0.2em;
+  font-size: 1.1em;
+  font-weight: 400;
+  color: #111;
+}
+.account-panel > label:not(.check),
+.account-subform > label:not(.check) {
+  margin-top: 0.3em;
+  font-size: 0.92em;
+}
+.account-panel > .primary {
+  margin-top: 0.5em;
+}
+.account-who {
+  margin: 0;
+}
+.field-hint {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--txt);
+}
+.account-subform {
+  display: grid;
+  gap: 0.35em;
+  margin-top: 0.6em;
+  padding-top: 0.6em;
+  border-top: 2px solid var(--lo);
+}
+.account-warning {
+  margin: 0;
+  padding: 0.3em 0.5em;
+  color: #fff;
+  background: #7a1f1f;
+  border: 2px solid #000;
+}
+.account-danger h3 {
+  color: #6a1a1a;
+}
+.pw-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35em;
+  align-items: stretch;
+}
+.pw-field button {
+  min-width: 4.5em;
+  padding-inline: 0.5em;
+}
+.account-panel .check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 0.5em;
+  margin-top: 0.4em;
+  font-size: 0.92em;
+}
+.account-panel .check input {
+  width: 1.3em;
+  height: 1.3em;
+  margin: 0.05em 0 0;
+  accent-color: #3c7a28;
+}
+.recovery-code {
+  display: grid;
+  justify-items: start;
+  gap: 0.4em;
+  margin-bottom: 0.5em;
+}
+.recovery-code textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: none;
+  font: inherit;
+  font-size: 1.15em;
+  letter-spacing: 0.05em;
+  overflow-wrap: anywhere;
+  color: #fff;
+  background: #373737;
+  border: 2px solid #000;
+  padding: 0.2em 0.4em;
+}
+.recovery-copy-status {
+  min-height: 1.2em;
+}
+.menu-legal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 1.2em;
+  margin: 0.9em 0 0;
+  font-size: 0.85em;
+}
+.account-panel .menu-legal {
+  justify-content: flex-start;
+  margin: 0.2em 0 0;
+}
+.loadout label {
   display: grid;
   gap: 0.15em;
   font-size: 0.92em;
@@ -792,19 +973,19 @@ td em.down {
 .account-actions button {
   flex: 1;
 }
-.account-panel > button {
+.account-panel > button:not(.primary) {
   font-size: 0.85em;
   padding: 0.1em 0.5em;
 }
 .account-status {
   grid-column: 1 / -1;
-  min-height: 1em;
-  color: #792d2d;
+  min-height: 1.2em;
+  color: #5f2020;
   overflow-wrap: anywhere;
 }
 .pvp-stats {
   grid-column: 1 / -1;
-  color: #263d22;
+  color: #1f3a24;
   overflow-wrap: anywhere;
 }
 .daily-panel {
@@ -818,7 +999,7 @@ td em.down {
   gap: 0.15em 0.5em;
 }
 .daily-quest small {
-  color: #555;
+  color: #444;
 }
 .daily-quest button {
   grid-column: 2;
@@ -931,6 +1112,8 @@ td em.down {
   user-select: none;
 }
 .touch-stick b {
+  align-self: end;
+  padding-bottom: 6%;
   font-size: clamp(10px, 2cqw, 18px);
   text-shadow: 1px 1px #000;
 }
@@ -959,8 +1142,8 @@ td em.down {
   pointer-events: auto;
 }
 .touch-actions button {
-  min-width: 4.5em;
-  min-height: 2.8em;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0.3em;
   background: rgba(30, 36, 44, 0.88);
   touch-action: none;
@@ -970,7 +1153,8 @@ td em.down {
   #touch-controls {
     display: block;
   }
-  #bar {
+  #bar,
+  #toasts {
     width: calc(var(--u) * 250);
   }
   .win.contracts {
@@ -987,6 +1171,57 @@ td em.down {
     display: none;
   }
 }
+/* finger-sized targets on touch screens */
+@media (pointer: coarse) {
+  button,
+  input:not([type='checkbox'], [type='radio']),
+  select,
+  .pvp-mode {
+    min-height: 44px;
+  }
+  button {
+    min-width: 44px;
+  }
+  .menu-legal a {
+    display: inline-block;
+    min-height: 44px;
+    line-height: 44px;
+    padding-inline: 0.4em;
+  }
+  .account-panel .check,
+  .settings-body .check {
+    min-height: 44px;
+    align-items: center;
+  }
+  .account-panel .check input,
+  .settings-body input[type='checkbox'] {
+    width: 28px;
+    height: 28px;
+  }
+}
+/* menus and dialogs keep readable text and fill a phone screen instead of shrinking with the HUD */
+@media (max-width: 760px), (max-height: 520px) {
+  .menu {
+    justify-content: center;
+    padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+  }
+  .menu-body,
+  .card,
+  .settings-panel {
+    width: min(30rem, calc(100cqw - 16px));
+    max-height: calc(100cqh - 16px);
+    font-size: 16px;
+  }
+  .menu h1 {
+    font-size: 2em;
+  }
+  .menu-nav:has(button:nth-child(6)) {
+    grid-template-columns: 1fr 1fr;
+  }
+  .bindings {
+    grid-template-columns: 1fr;
+  }
+}
 @media (pointer: coarse) and (orientation: portrait) {
   #touch-controls::before {
     content: 'Rotate to landscape for comfortable controls';
@@ -1001,6 +1236,9 @@ td em.down {
     font-size: clamp(12px, 3cqw, 22px);
     white-space: nowrap;
     z-index: 3;
+  }
+  #ui:has(.overlay) #touch-controls::before {
+    content: none;
   }
 }
 
@@ -1145,10 +1383,10 @@ td em.down {
   padding: 0.2em 0.4em 0.3em;
 }
 .tab.on {
-  background: #4f8f35;
+  background: #3c7a28;
   box-shadow:
-    inset 2px 2px 0 #7cc15a,
-    inset -2px -2px 0 #2f5c1d;
+    inset 2px 2px 0 #6bb04b,
+    inset -2px -2px 0 #24501a;
 }
 .tabbody {
   flex: 1;

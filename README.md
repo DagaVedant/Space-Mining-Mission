@@ -61,8 +61,50 @@ docker compose up --build
 
 The database is Postgres on [Neon](https://neon.com), created through the Vercel Marketplace (resource `asteroid-breaker-db`). Use its unpooled connection string. The free plan limits monthly compute hours.
 
-On Render's free plan the service sleeps after 15 idle minutes, and the next request takes about a minute.
+On Render's free plan the service sleeps after 15 idle minutes, and the next request waits for a start. In a local test with the container limited to 0.1 CPU and 512 MB (what that plan gives) the server took between 105 and 130 seconds to start answering, mostly JVM and Spring start-up; the 90 s client timeout and the retries in the smoke test are sized with that in mind, but a wake can still take longer than a visitor waits. Sign-in costs about 0.8 s at that size (see `docs/capacity.md`).
 
 It can also run on any persistent host with `docker compose -f backend/compose.yaml up --build`.
 
 To connect the GitHub Pages frontend, set the repository Actions variables `VITE_API_URL` and `VITE_WS_URL` to the backend HTTPS and WSS base URLs. The Pages workflow injects these at build time; without them, AI play remains available and online features report that the backend is unavailable.
+
+## CI/CD and Operations
+
+`main` and pull requests to `main` run CI in `.github/workflows/pages.yml`:
+
+- Frontend lint, tests, and production build.
+- Backend Maven build and tests with a Postgres service container, then the built jar is started and `scripts/e2e.mjs` runs against it (register, save, ranked match, recovery, delete).
+- Secret scanning via gitleaks.
+- Dependency audit step (`dependency-review-action` on PRs, `npm audit` on pushes).
+
+The scans (gitleaks, dependency audit) show a red check when they find something but do not hold back the site; the frontend and backend jobs do. On a push (or a manual run) of `main`, once those two jobs pass, the workflow deploys to GitHub Pages with the same `VITE_API_URL` and `VITE_WS_URL` build variables as before, then runs a read-only smoke test (`scripts/smoke.mjs`) against:
+
+- `SITE_URL` (the deployed Pages URL from the deploy step)
+- the API, taken from `API_LIVE_URL` if set, else from `VITE_API_URL` plus `/api/live`. With neither set the step prints that it checked nothing (a warning) and does not fail.
+
+Scheduled uptime checks run every 6 hours in `.github/workflows/uptime.yml`. They use the same script; the site address defaults to this repository's Pages address and the API address to the variables above, so a repository with none of the optional variables set still passes (the API part is reported as not checked).
+
+Local tools in `scripts/`: `e2e.mjs` (end-to-end test of a running backend), `load.mjs` (load test), `smoke.mjs`, `backup-postgres.mjs` and `restore-postgres.mjs`. `e2e.mjs` and `load.mjs` create accounts and refuse any address that is not this machine. Start the server for them with `BREACH_CHECK=off` and `AUTH_LIMIT_PER_MINUTE=200` (for `load.mjs` use `100000`).
+
+### Actions variables
+
+None is required for CI to pass. Set them to turn the checks on:
+
+- `VITE_API_URL`, `VITE_WS_URL`: build-time backend addresses for the deployed frontend (and the source of the API address for the smoke test and uptime checks).
+- `API_LIVE_URL`: optional, overrides the `.../api/live` address derived from `VITE_API_URL`.
+- `UPTIME_SITE_URL`, `UPTIME_API_LIVE_URL`: optional, override the addresses of the scheduled uptime check.
+
+### Coordinated frontend/backend releases
+
+When frontend and backend changes alter data shape, save version behavior, auth/session behavior, or API contracts, deploy them together in one release window. Current rollout method is backend first, then frontend, then smoke verification.
+
+## Runbooks and Docs
+
+- Staging setup: `docs/staging.md`
+- Rollout and rollback: `docs/rollback.md`
+- Backups and restore drills: `docs/backups.md`
+- Capacity, load test results and the Render health check note: `docs/capacity.md`
+- Architecture/ops decisions (proposed): `docs/decisions.md`
+- Cost estimate and alert setup: `docs/costs.md`
+- Incident process/template: `docs/incidents.md`, `docs/postmortem-template.md`
+- Legal and naming notes: `docs/legal.md`
+- Custom domain steps: `docs/custom-domain.md`

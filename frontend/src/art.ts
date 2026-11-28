@@ -689,3 +689,16 @@ export function buildTextures(scene: Phaser.Scene): void {
     for (const sz of SIZES) makeSpecialRock(scene, kind, sz, seed++ * 7919);
   }
 }
+
+export function ensureShipTextures(scene: Phaser.Scene, skinIds: string[]): void {
+  if (!scene.textures.exists('ship')) return;
+  const base = scene.textures.get('ship').getSourceImage() as HTMLCanvasElement;
+  for (const skinId of skinIds) {
+    const key = `ship_${skinId}`;
+    if (scene.textures.exists(key)) continue;
+    const copy = scene.textures.createCanvas(key, base.width, base.height);
+    if (!copy) continue;
+    copy.context.drawImage(base, 0, 0);
+    copy.refresh();
+  }
+}

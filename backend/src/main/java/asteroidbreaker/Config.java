@@ -11,6 +11,11 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableWebSocket
 class Config {
+    // A database outage has to fail in a few seconds, not hang a request. A query that is still running after
+    // 5 s is cancelled (spring.jdbc.template.query-timeout); the socket timeout is the backstop above it.
+    static final int POOL_TIMEOUT_MS = 2500;
+    static final int CONNECT_TIMEOUT_SECONDS = 3;
+    static final int SOCKET_TIMEOUT_SECONDS = 10;
 
     @Bean
     Settings settings(Environment env) {
@@ -26,6 +31,15 @@ class Config {
         config.setUsername(db.user());
         config.setPassword(db.password());
         config.setMaximumPoolSize(5);
+        config.setConnectionTimeout(POOL_TIMEOUT_MS);
+        config.setValidationTimeout(1500);
+        // the pool starts even when the database is down: Store retries the migrations with backoff
+        config.setInitializationFailTimeout(-1);
+        // defaults for the driver; a parameter in DATABASE_URL wins
+        config.addDataSourceProperty("connectTimeout", String.valueOf(CONNECT_TIMEOUT_SECONDS));
+        config.addDataSourceProperty("loginTimeout", String.valueOf(CONNECT_TIMEOUT_SECONDS));
+        config.addDataSourceProperty("socketTimeout", String.valueOf(SOCKET_TIMEOUT_SECONDS));
+        config.addDataSourceProperty("tcpKeepAlive", "true");
         return new HikariDataSource(config);
     }
 
@@ -35,6 +49,8 @@ class Config {
         ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
         container.setMaxTextMessageBufferSize(4096);
         container.setMaxBinaryMessageBufferSize(4096);
+        // the client pings every 2 seconds, so a socket silent for 2 minutes is gone
+        container.setMaxSessionIdleTimeout(120_000L);
         return container;
     }
 }

@@ -8,7 +8,19 @@ import java.util.stream.Collectors;
 import org.springframework.core.env.Environment;
 
 /** Everything the service reads from its environment. */
-record Settings(boolean render, DbUrl database, Set<String> allowedOrigins, long sessionTtlMillis) {
+record Settings(
+    boolean render,
+    DbUrl database,
+    Set<String> allowedOrigins,
+    long sessionTtlMillis,
+    boolean breachCheck,
+    String breachUrl,
+    int trustedProxies,
+    int authPerMinute,
+    int maxSockets,
+    int maxSocketsPerClient,
+    int maxSocketsPerAccount,
+    int summarySeconds) {
 
     record DbUrl(String jdbcUrl, String user, String password) {}
 
@@ -35,7 +47,33 @@ record Settings(boolean render, DbUrl database, Set<String> allowedOrigins, long
             // keep the default
         }
         days = Math.min(90, Math.max(1, days));
-        return new Settings(render, parseDatabaseUrl(url), origins, (long) (days * 86_400_000));
+
+        String breachSwitch = env.getProperty("BREACH_CHECK", "on").trim().toLowerCase();
+        boolean breachCheck = !(breachSwitch.equals("off") || breachSwitch.equals("false") || breachSwitch.equals("0"));
+        String breachUrl = env.getProperty("BREACH_CHECK_URL", "https://api.pwnedpasswords.com/range/").trim();
+        if (!breachUrl.endsWith("/")) breachUrl += "/";
+        return new Settings(
+            render,
+            parseDatabaseUrl(url),
+            origins,
+            (long) (days * 86_400_000),
+            breachCheck,
+            breachUrl,
+            integer(env, "TRUSTED_PROXIES", render ? 1 : 0, 0, 5),
+            integer(env, "AUTH_LIMIT_PER_MINUTE", 12, 1, 100_000),
+            integer(env, "WS_MAX_SOCKETS", 400, 1, 100_000),
+            integer(env, "WS_MAX_SOCKETS_PER_CLIENT", 20, 1, 100_000),
+            integer(env, "WS_MAX_SOCKETS_PER_ACCOUNT", 3, 1, 100_000),
+            integer(env, "LOG_SUMMARY_SECONDS", 60, 1, 86_400));
+    }
+
+    /** A whole number from the environment, or the default when it is missing or not a number; clamped to min..max. */
+    private static int integer(Environment env, String name, int fallback, int min, int max) {
+        try {
+            return Math.min(max, Math.max(min, Integer.parseInt(env.getProperty(name, "").trim())));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     /** postgres://user:pass@host:port/db?params becomes a JDBC URL; credentials stay out of it. */

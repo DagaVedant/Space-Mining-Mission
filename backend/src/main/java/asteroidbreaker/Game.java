@@ -68,6 +68,8 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
 
     static final class Client {
         final WebSocketSession session;
+        /** The address the socket really connects from (see ClientAddress). */
+        final String address;
         volatile ScheduledFuture<?> authTimer;
         /** Messages of one socket run one after another; guarded by this. */
         CompletableFuture<Void> tail = DONE;
@@ -80,16 +82,17 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         double allowance = MESSAGE_BURST;
         long refilledAt = System.nanoTime();
         boolean flooded;
-        // game thread only
-        User user;
+        // game thread only; user is also read when an account is deleted
+        volatile User user;
         boolean queued;
         boolean ranked;
         long queuedAt;
         int rating;
         String matchId;
 
-        Client(WebSocketSession session) {
+        Client(WebSocketSession session, String address) {
             this.session = session;
+            this.address = address;
         }
     }
 
@@ -154,39 +157,63 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
     }
 
     private final Store store;
+    private final Settings settings;
+    private final Metrics metrics;
     private final Set<Client> clients = ConcurrentHashMap.newKeySet();
     private final ScheduledThreadPoolExecutor game = new ScheduledThreadPoolExecutor(1, threads("game"));
     private final ExecutorService db = Executors.newFixedThreadPool(5, threads("db"));
     private final ExecutorService sender = Executors.newVirtualThreadPerTaskExecutor();
+    private volatile boolean shuttingDown;
     // game thread only
     private final List<Client> waiting = new ArrayList<>();
     private final Map<String, Match> matches = new HashMap<>();
 
-    Game(Store store) {
+    Game(Store store, Settings settings, Metrics metrics) {
         this.store = store;
+        this.settings = settings;
+        this.metrics = metrics;
         game.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         game.setRemoveOnCancelPolicy(true);
     }
 
+    /**
+     * Only the origins in ALLOWED_ORIGINS may open a socket from a browser. Off Render, a page served from localhost
+     * or 127.0.0.1 on any port may too, so local development works without configuration. A client that sends no
+     * Origin header (not a browser) is not affected; a socket still has to authenticate within 5 seconds.
+     */
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        // the frontend lives on another origin and the original never checked it
-        registry.addHandler(this, "/ws").setAllowedOrigins("*");
+        List<String> origins = new ArrayList<>(settings.allowedOrigins());
+        if (!settings.render()) {
+            origins.add("http://localhost:*");
+            origins.add("http://127.0.0.1:*");
+        }
+        registry.addHandler(this, "/ws").setAllowedOriginPatterns(origins.toArray(String[]::new));
     }
 
     @PostConstruct
     void start() {
+        metrics.watchSockets(clients::size);
         game.scheduleAtFixedRate(this::tick, 50, 50, TimeUnit.MILLISECONDS);
     }
 
     @EventListener(ContextClosedEvent.class)
     void closeSockets() {
+        shuttingDown = true;
         List<CompletableFuture<Void>> closing = new ArrayList<>();
         for (Client client : clients) closing.add(close(client, 1001, "server-shutdown"));
         // let the close frames leave before the server stops, without waiting on a stalled client
         CompletableFuture.allOf(closing.toArray(CompletableFuture[]::new))
             .completeOnTimeout(null, 2, TimeUnit.SECONDS)
             .join();
+    }
+
+    /** Closes every socket of an account that is being deleted; an unfinished match is forfeited like any disconnect. */
+    void disconnectAccount(String userId) {
+        for (Client client : clients) {
+            User user = client.user;
+            if (user != null && user.id().equals(userId)) close(client, 4004, "account-deleted");
+        }
     }
 
     @PreDestroy
@@ -202,9 +229,21 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        Client client = new Client(session);
+        String forwarded = String.join(",", session.getHandshakeHeaders().getOrEmpty("X-Forwarded-For"));
+        String remote = session.getRemoteAddress() == null ? "unknown" : session.getRemoteAddress().getHostString();
+        Client client = new Client(session, ClientAddress.resolve(forwarded, remote, settings.trustedProxies()));
         session.getAttributes().put(CLIENT, client);
-        clients.add(client);
+        boolean full;
+        synchronized (clients) {
+            long sameAddress = clients.stream().filter(other -> other.address.equals(client.address)).count();
+            full = clients.size() >= settings.maxSockets() || sameAddress >= settings.maxSocketsPerClient();
+            if (!full) clients.add(client);
+        }
+        if (full) {
+            // not counted, and closed at once
+            close(client, 1013, "try-again-later");
+            return;
+        }
         try {
             client.authTimer = game.schedule(() -> {
                 if (client.user == null) close(client, 4001, "authentication-timeout");
@@ -237,7 +276,9 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         clients.remove(client);
         ScheduledFuture<?> timer = client.authTimer;
         if (timer != null) timer.cancel(false);
-        enqueue(client, () -> cleanSocket(client));
+        // read now: a close that arrived before the shutdown began is a real disconnect, even if handled later
+        boolean serverShutdown = shuttingDown;
+        enqueue(client, () -> cleanSocket(client, serverShutdown));
     }
 
     private void receive(WebSocketSession session, String raw) {
@@ -297,10 +338,23 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
                 return DONE;
             }
             String tokenText = token.textValue();
-            return CompletableFuture.supplyAsync(() -> store.userForToken(tokenText), db).thenAcceptAsync(user -> {
-                if (user == null) {
+            return CompletableFuture.supplyAsync(() -> store.authForToken(tokenText), db).thenAcceptAsync(auth -> {
+                if (auth == null) {
                     send(c, Json.obj("type", "error", "message", "Session expired. Sign in again."));
                     close(c, 4001, "invalid-session");
+                    return;
+                }
+                if (auth.mustChangePassword()) {
+                    send(c, Json.obj("type", "error", "code", "password_change_required",
+                        "message", "You need to choose a new password before you continue."));
+                    close(c, 4003, "password-change-required");
+                    return;
+                }
+                User user = auth.user();
+                long open = clients.stream().filter(other -> other != c && other.user != null && other.user.id().equals(user.id())).count();
+                if (open >= settings.maxSocketsPerAccount()) {
+                    send(c, Json.obj("type", "error", "code", "too_many_connections", "message", "Too many connections for this account."));
+                    close(c, 1008, "too-many-connections");
                     return;
                 }
                 c.user = user;
@@ -332,7 +386,7 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         }
 
         if ("leave-queue".equals(type)) {
-            return cleanSocket(c).thenRunAsync(() -> send(c, Json.obj("type", "queue-left")), game);
+            return cleanSocket(c, false).thenRunAsync(() -> send(c, Json.obj("type", "queue-left")), game);
         }
 
         if ("input".equals(type) && c.matchId != null) {
@@ -413,7 +467,7 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
     }
 
     /** Removes the socket from the queue and forfeits its match, if any. */
-    private CompletableFuture<Void> cleanSocket(Client c) {
+    private CompletableFuture<Void> cleanSocket(Client c, boolean serverShutdown) {
         waiting.remove(c);
         c.queued = false;
         if (c.matchId == null) return DONE;
@@ -426,8 +480,15 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         matches.remove(match.id);
         c.matchId = null;
         other.client.matchId = null;
+        if (serverShutdown) return DONE;
         long duration = match.durationSeconds();
         return CompletableFuture.supplyAsync(() -> store.recordMatch(match.id, match.ranked, other.id, quitter.id, duration), db)
+            .handle((change, error) -> {
+                // the quitter's account may have been deleted just now; the opponent still has to be told
+                if (error == null) return change;
+                log.warn("A forfeit could not be recorded: {}", error.getCause() == null ? error.getClass().getSimpleName() : error.getCause().getClass().getSimpleName());
+                return 0;
+            })
             .thenAcceptAsync(change -> send(other.client, Json.obj("type", "match-ended", "reason", "opponent-disconnected",
                 "winner", other.id, "duration", duration, "ranked", match.ranked, "ratingChange", change)), game);
     }
@@ -568,10 +629,13 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         }
     }
 
-    private static void report(Throwable error) {
+    private void report(Throwable error) {
         Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
         // work submitted while shutting down is dropped on purpose
-        if (!(cause instanceof RejectedExecutionException)) log.error("Backend task failed.", cause);
+        if (!(cause instanceof RejectedExecutionException)) {
+            metrics.error();
+            log.error("Backend task failed.", cause);
+        }
     }
 
     private static ThreadFactory threads(String name) {

@@ -1,6 +1,7 @@
 package asteroidbreaker;
 
 import asteroidbreaker.Errors.Failure;
+import asteroidbreaker.Store.Auth;
 import asteroidbreaker.Store.Credentials;
 import asteroidbreaker.Store.LeaderboardRow;
 import asteroidbreaker.Store.Rating;
@@ -13,14 +14,17 @@ import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.servlet.error.ErrorController;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -29,18 +33,38 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class Api implements ErrorController {
+    private static final Logger log = LoggerFactory.getLogger(Api.class);
     private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_]{3,24}");
     private static final Pattern BEARER = Pattern.compile("Bearer ([A-Za-z0-9_-]+)");
     private static final Pattern DISCOVERY = Pattern.compile("[a-z0-9-]{1,48}");
     private static final int MAX_SAVE_CHARS = 96_000;
+    private static final long MINUTE = 60_000;
 
     private final Store store;
     private final Settings settings;
-    private final AuthLimiter limiter = new AuthLimiter();
+    private final PasswordPolicy passwords;
+    private final Game game;
+    /** Every request that checks or sets a password, per client address. */
+    private final RateLimiter clients;
+    /** Failed password checks (sign in, change, new recovery code, delete) per account: 10 per 15 minutes. */
+    private final RateLimiter accountFailures = new RateLimiter(10, 15 * MINUTE);
+    /** Account recovery is stricter: 10 attempts per hour per client and 5 failures per hour per account. */
+    private final RateLimiter recoverClients = new RateLimiter(10, 60 * MINUTE);
+    private final RateLimiter recoverFailures = new RateLimiter(5, 60 * MINUTE);
+    private volatile boolean forwardedForLogged;
 
-    Api(Store store, Settings settings) {
+    Api(Store store, Settings settings, PasswordPolicy passwords, Game game) {
         this.store = store;
         this.settings = settings;
+        this.passwords = passwords;
+        this.game = game;
+        this.clients = new RateLimiter(settings.authPerMinute(), MINUTE);
+    }
+
+    /** Answers without touching the database, so it says the process is up even while the database is down. */
+    @GetMapping("/api/live")
+    ResponseEntity<String> live() {
+        return Json.entity(200, Json.obj("ok", true));
     }
 
     @GetMapping("/api/health")
@@ -58,18 +82,21 @@ class Api implements ErrorController {
         if (!USERNAME.matcher(username).matches()) {
             throw new Failure(400, "Username must be 3-24 letters, numbers, or underscores.");
         }
-        if (password.length() < 10 || password.length() > 128) {
-            throw new Failure(400, "Password must be between 10 and 128 characters.");
+        JsonNode accepted = body == null ? null : body.get("accepted");
+        if (accepted == null || !accepted.isBoolean() || !accepted.booleanValue()) {
+            throw new Failure(400, "You must accept the terms and the privacy policy, and be 13 or older, to create an account.", "terms_required");
         }
-        String salt = Crypto.randomHex(16);
+        requireStrong(password, username);
         User user = new User(Crypto.randomHex(16), username);
-        String hash = Crypto.hashPassword(password, salt);
+        String hash = Crypto.hashPassword(password);
+        String recoveryCode = Crypto.randomRecoveryCode();
         try {
-            store.register(user, salt, hash);
+            // the salt column is only for old scrypt hashes; an Argon2id hash carries its own salt
+            store.register(user, "", hash, Crypto.recoveryHash(recoveryCode));
         } catch (DuplicateKeyException e) {
             throw new Failure(409, "That username is already taken.");
         }
-        return signedIn(user);
+        return signedIn(user, store.createSession(user), recoveryCode, false);
     }
 
     @PostMapping("/api/auth/login")
@@ -78,17 +105,101 @@ class Api implements ErrorController {
         JsonNode body = body(request);
         String username = trim(text(body, "username"));
         String password = text(body, "password");
+        String account = accountKey(username);
+        throwIfLocked(accountFailures, account);
         Credentials row = store.findCredentials(username);
-        if (row == null || password.length() > 128 || !Crypto.verifyPassword(password, row.salt(), row.passwordHash())) {
+        // a missing user costs the same hash as a wrong password, so the time does not say which usernames exist
+        boolean valid = false;
+        if (password.length() <= 128) {
+            if (row == null) Crypto.verifyAgainstDummy(password);
+            else valid = Crypto.verifyPassword(password, row.salt(), row.passwordHash());
+        }
+        if (!valid) {
+            accountFailures.record(account);
             throw new Failure(401, "Invalid username or password.");
         }
-        return signedIn(row.user());
+        accountFailures.reset(account);
+        if (Crypto.needsRehash(row.passwordHash())) upgradeHash(row, password);
+        return signedIn(row.user(), store.createSession(row.user()), null, row.mustChangePassword());
     }
 
     @PostMapping("/api/auth/logout")
     ResponseEntity<String> logout(HttpServletRequest request) {
-        requireUser(request);
+        requireSession(request, true);
         store.deleteSession(bearerToken(request));
+        return ResponseEntity.status(204).build();
+    }
+
+    @PostMapping("/api/auth/logout-all")
+    ResponseEntity<String> logoutAll(HttpServletRequest request) {
+        User user = requireSession(request, true).user();
+        store.revokeSessions(user.id());
+        return ResponseEntity.status(204).build();
+    }
+
+    /** Needs the current password, which also clears a forced change. Every other session is signed out. */
+    @PostMapping("/api/auth/password")
+    ResponseEntity<String> changePassword(HttpServletRequest request) {
+        limit(request);
+        User user = requireSession(request, true).user();
+        JsonNode body = body(request);
+        String current = text(body, "currentPassword");
+        String next = text(body, "newPassword");
+        Credentials row = confirmPassword(user, current);
+        requireStrong(next, user.username());
+        if (next.equals(current)) throw new Failure(400, "Choose a password that is different from the current one.", "weak_password");
+        String token = store.changePassword(user, row.passwordHash(), Crypto.hashPassword(next));
+        if (token == null) throw new Failure(409, "Your password was changed somewhere else. Sign in again.", "conflict");
+        return Json.entity(200, Json.obj("token", token));
+    }
+
+    /** A signed-out user types the one-time recovery code instead of the password. The code is used up. */
+    @PostMapping("/api/auth/recover")
+    ResponseEntity<String> recover(HttpServletRequest request) {
+        limit(request);
+        if (!recoverClients.allow(clientAddress(request))) throw rateLimited();
+        JsonNode body = body(request);
+        String username = trim(text(body, "username"));
+        String code = text(body, "recoveryCode");
+        String next = text(body, "newPassword");
+        String account = accountKey(username);
+        throwIfLocked(recoverFailures, account);
+        Credentials row = store.findCredentials(username);
+        // compared even when the user or the code is missing, so the answer and the time are the same
+        String given = Crypto.recoveryHash(code.length() > 64 ? "" : code);
+        String stored = row == null || row.recoveryHash() == null ? Crypto.recoveryHash(Crypto.randomHex(16)) : row.recoveryHash();
+        if (!Crypto.sameHash(given, stored) || row == null || row.recoveryHash() == null) {
+            recoverFailures.record(account);
+            throw new Failure(401, "That username or recovery code is not right.", "invalid_recovery");
+        }
+        requireStrong(next, row.user().username());
+        String newCode = Crypto.randomRecoveryCode();
+        String token = store.recover(row.user(), row.recoveryHash(), Crypto.hashPassword(next), Crypto.recoveryHash(newCode));
+        if (token == null) throw new Failure(401, "That username or recovery code is not right.", "invalid_recovery");
+        recoverFailures.reset(account);
+        return signedIn(row.user(), token, newCode, false);
+    }
+
+    /** A new code replaces any earlier one; it is shown once and never stored in the clear. */
+    @PostMapping("/api/auth/recovery-code")
+    ResponseEntity<String> newRecoveryCode(HttpServletRequest request) {
+        limit(request);
+        User user = requireUser(request);
+        confirmPassword(user, text(body(request), "password"));
+        String code = Crypto.randomRecoveryCode();
+        store.setRecoveryHash(user.id(), Crypto.recoveryHash(code));
+        return Json.entity(200, Json.obj("recoveryCode", code));
+    }
+
+    /** Deletes the account and all of its data; see Store.deleteAccount for what happens to match history. */
+    @DeleteMapping("/api/account")
+    ResponseEntity<String> deleteAccount(HttpServletRequest request) {
+        limit(request);
+        User user = requireUser(request);
+        confirmPassword(user, text(body(request), "password"));
+        // sockets first, so a match in progress ends before its rows are removed
+        game.disconnectAccount(user.id());
+        store.deleteAccount(user.id());
         return ResponseEntity.status(204).build();
     }
 
@@ -167,16 +278,68 @@ class Api implements ErrorController {
 
     // helpers
 
-    private ResponseEntity<String> signedIn(User user) {
-        String token = store.createSession(user);
-        return Json.entity(200, Json.obj("token", token, "user", Json.obj("id", user.id(), "username", user.username())));
+    private ResponseEntity<String> signedIn(User user, String token, String recoveryCode, boolean mustChangePassword) {
+        Map<String, Object> body = Json.obj("token", token, "user", Json.obj("id", user.id(), "username", user.username()));
+        if (recoveryCode != null) body.put("recoveryCode", recoveryCode);
+        if (mustChangePassword) body.put("mustChangePassword", true);
+        return Json.entity(200, body);
     }
 
+    /** The signed-in user; an account that still has to choose a new password gets 403 instead. */
     private User requireUser(HttpServletRequest request) {
+        return requireSession(request, false).user();
+    }
+
+    private Auth requireSession(HttpServletRequest request, boolean allowPasswordChange) {
         String token = bearerToken(request);
-        User user = token == null ? null : store.userForToken(token);
-        if (user == null) throw new Failure(401, "Sign in to use this feature.");
-        return user;
+        Auth auth = token == null ? null : store.authForToken(token);
+        if (auth == null) throw new Failure(401, "Sign in to use this feature.");
+        if (auth.mustChangePassword() && !allowPasswordChange) {
+            throw new Failure(403, "You need to choose a new password before you continue.", "password_change_required");
+        }
+        return auth;
+    }
+
+    /** Checks the password of a signed-in user (403, not 401: the session itself is fine) and counts a failure. */
+    private Credentials confirmPassword(User user, String password) {
+        String account = accountKey(user.username());
+        throwIfLocked(accountFailures, account);
+        Credentials row = store.findCredentials(user.username());
+        if (row == null || password.length() > 128 || !Crypto.verifyPassword(password, row.salt(), row.passwordHash())) {
+            accountFailures.record(account);
+            throw new Failure(403, "That password is not right.", "wrong_password");
+        }
+        accountFailures.reset(account);
+        return row;
+    }
+
+    private void requireStrong(String password, String username) {
+        String reason = passwords.check(password, username);
+        if (reason != null) throw new Failure(400, reason, "weak_password");
+    }
+
+    /** Replaces an old scrypt hash by an Argon2id one after a correct password; a failure here must not fail the login. */
+    private void upgradeHash(Credentials row, String password) {
+        try {
+            store.rehash(row.user().id(), row.passwordHash(), Crypto.hashPassword(password));
+        } catch (RuntimeException e) {
+            log.warn("Could not upgrade a password hash: {}", e.getClass().getSimpleName());
+        }
+    }
+
+    private static String accountKey(String username) {
+        String key = username.toLowerCase(Locale.ROOT);
+        return key.length() > 64 ? key.substring(0, 64) : key;
+    }
+
+    private static void throwIfLocked(RateLimiter failures, String account) {
+        if (failures.blocked(account)) {
+            throw new Failure(429, "Too many failed attempts for this account. Try again later.", "rate_limited");
+        }
+    }
+
+    private static Failure rateLimited() {
+        return new Failure(429, "Too many authentication attempts. Try again shortly.", "rate_limited");
     }
 
     private static String bearerToken(HttpServletRequest request) {
@@ -187,19 +350,18 @@ class Api implements ErrorController {
     }
 
     private void limit(HttpServletRequest request) {
-        if (!limiter.allow(clientAddress(request))) {
-            throw new Failure(429, "Too many authentication attempts. Try again shortly.");
-        }
+        if (!clients.allow(clientAddress(request))) throw rateLimited();
     }
 
-    /** On Render exactly one proxy sits in front, so the last X-Forwarded-For entry is the real client. */
+    /** See ClientAddress: with TRUSTED_PROXIES proxies in front, the entry that many places from the right. */
     private String clientAddress(HttpServletRequest request) {
-        if (settings.render()) {
-            String forwarded = String.join(",", Collections.list(request.getHeaders("X-Forwarded-For")));
-            String last = forwarded.substring(forwarded.lastIndexOf(',') + 1).trim();
-            if (!last.isEmpty()) return last;
+        String forwarded = String.join(",", Collections.list(request.getHeaders("X-Forwarded-For")));
+        if (!forwardedForLogged && !forwarded.isEmpty()) {
+            forwardedForLogged = true;
+            // only the count, never an address: it shows whether TRUSTED_PROXIES matches the real proxy chain
+            log.info("X-Forwarded-For has {} entries; TRUSTED_PROXIES is {}.", forwarded.split(",").length, settings.trustedProxies());
         }
-        return request.getRemoteAddr();
+        return ClientAddress.resolve(forwarded, request.getRemoteAddr(), settings.trustedProxies());
     }
 
     private static JsonNode body(HttpServletRequest request) {
@@ -273,23 +435,5 @@ class Api implements ErrorController {
             return run != null && (run.isNull() || run.isObject());
         }
         return true;
-    }
-
-    /** 12 attempts per minute per client address. */
-    private static final class AuthLimiter {
-        private final Map<String, long[]> windows = new HashMap<>();
-
-        synchronized boolean allow(String key) {
-            long now = System.currentTimeMillis();
-            if (windows.size() > 10_000) windows.values().removeIf(window -> window[1] <= now);
-            long[] window = windows.get(key);
-            if (window == null || window[1] <= now) {
-                windows.put(key, new long[] {1, now + 60_000});
-                return true;
-            }
-            if (window[0] >= 12) return false;
-            window[0]++;
-            return true;
-        }
     }
 }

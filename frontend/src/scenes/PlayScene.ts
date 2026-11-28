@@ -1,11 +1,14 @@
 import Phaser from 'phaser';
 import { strokeArc, strokeRing } from '../draw';
 import { sfx } from '../audio';
-import { AST_R, VARIANTS, type Sz } from '../art';
+import { AST_R, VARIANTS, ensureShipTextures, type Sz } from '../art';
+import { turnAim, type AimSource } from '../aim';
+import { escapeHtml } from '../html';
 import {
   DISCOVERY_SITES,
   ORES,
   ORE_IDS,
+  SHIP_SKINS,
   UPGRADES,
   WEAPONS,
   type OreId,
@@ -239,6 +242,7 @@ export class PlayScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private settings!: GameSettings;
   private touch!: TouchControls;
+  private aimSource: AimSource = 'pointer';
 
   private clock = 0;
   private t = 0;
@@ -370,6 +374,11 @@ export class PlayScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(0x07090c);
     this.cameras.main.fadeIn(500, 0, 0, 0);
     this.input.mouse?.disableContextMenu();
+    ensureShipTextures(this, SHIP_SKINS.map((skin) => skin.id));
+    this.aimSource = 'pointer';
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.wasTouch) this.aimSource = 'pointer';
+    });
 
     this.buildBackground();
     this.buildGroups();
@@ -1036,10 +1045,11 @@ export class PlayScene extends Phaser.Scene {
     this.paused = true;
     this.physics.world.pause();
     this.time.paused = true;
+    const key = (action: ControlAction): string => escapeHtml(this.settings.bindings[action]);
     showOverlay(
       'FLIGHT SCHOOL',
-      `Move with ${this.settings.bindings.up}/${this.settings.bindings.left}/${this.settings.bindings.down}/${this.settings.bindings.right}; aim and fire with your mouse or configured fire key.<br>
-       ${this.settings.bindings.interact} docks at the station. Recover ore, return to sell and upgrade, then complete both the sector quota and mission objective to open the warp gate.<br>
+      `Move with ${key('up')}/${key('left')}/${key('down')}/${key('right')}; aim with mouse/touch or ${key('aimLeft')}/${key('aimRight')}, then fire with ${key('fire')}.<br>
+       ${key('interact')} docks at the station. Recover ore, return to sell and upgrade, then complete both the sector quota and mission objective to open the warp gate.<br>
        Planets and gravity wells are dangerous. Touch pilots can use the on-screen controls.`,
       [
         {
@@ -1594,7 +1604,7 @@ export class PlayScene extends Phaser.Scene {
       ];
       showOverlay(
         'SECTOR DEBRIEF',
-        `Sector ${completedSector + 1}: ${this.sector.name}<br>Objective complete: ${objective.description}`,
+        `Sector ${completedSector + 1}: ${escapeHtml(this.sector.name)}<br>Objective complete: ${escapeHtml(objective.description)}`,
         [
           { label: 'Continue', primary: true, onClick: () => this.scene.restart() },
           { label: 'Main menu', onClick: () => this.toMenu() },
@@ -1813,8 +1823,15 @@ export class PlayScene extends Phaser.Scene {
 
     const ptr = this.input.activePointer;
     const shooting = ptr.leftButtonDown() || this.isActionDown('fire') || this.touch.state.firing;
+    const aimLeft = this.isActionDown('aimLeft');
+    const aimRight = this.isActionDown('aimRight');
+    if (aimLeft !== aimRight) this.aimSource = 'keys';
     if (this.touch.state.aim !== null) {
       p.rotation = this.touch.state.aim;
+    } else if (aimLeft !== aimRight) {
+      p.rotation = turnAim(p.rotation, aimLeft, aimRight, dt, this.settings.aimSensitivity);
+    } else if (shooting && this.aimSource === 'keys') {
+      // keyboard pilots keep the nose where they aimed it while strafing and firing
     } else if (shooting) {
       const w = this.cameras.main.getWorldPoint(ptr.x, ptr.y);
       const aim = Math.atan2(w.y - p.y, w.x - p.x);

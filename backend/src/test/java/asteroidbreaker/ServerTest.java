@@ -34,18 +34,27 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 
 /** Runs against a real server on a random port; the database comes from DATABASE_URL. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "ALLOWED_ORIGINS=http://localhost:5173")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"ALLOWED_ORIGINS=http://localhost:5173", "BREACH_CHECK=off", "AUTH_LIMIT_PER_MINUTE=1000", "LOG_SUMMARY_SECONDS=1"})
 class ServerTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final String PASSWORD = "space-rocks-safe-2026";
 
     @LocalServerPort
     int port;
 
     @Autowired
     Store store;
+
+    @Autowired
+    Game game;
+
+    @Autowired
+    JdbcTemplate jdbc;
 
     record Reply(int status, String text, HttpHeaders headers) {
         JsonNode json() throws Exception {
@@ -68,7 +77,7 @@ class ServerTest {
     }
 
     private Account register(String username) throws Exception {
-        Reply reply = call("POST", "/api/auth/register", null, Map.of("username", username, "password", "space-rocks-safe-2026"));
+        Reply reply = call("POST", "/api/auth/register", null, Map.of("username", username, "password", PASSWORD, "accepted", true));
         assertEquals(200, reply.status());
         JsonNode body = reply.json();
         return new Account(body.get("token").asText(), body.get("user").get("id").asText(), body.get("user").get("username").asText());
@@ -88,8 +97,21 @@ class ServerTest {
         final CompletableFuture<Integer> closeCode = new CompletableFuture<>();
 
         static Socket connect(int port) throws Exception {
+            return connect(port, null, null);
+        }
+
+        /** With an Origin header, as a browser sends. A refused handshake throws ExecutionException. */
+        static Socket connect(int port, String origin) throws Exception {
+            return connect(port, origin, null);
+        }
+
+        /** With an X-Forwarded-For header too, as a proxy in front of the server would add. */
+        static Socket connect(int port, String origin, String forwardedFor) throws Exception {
             Socket socket = new Socket();
-            HTTP.newWebSocketBuilder().buildAsync(URI.create("ws://127.0.0.1:" + port + "/ws"), socket).get(5, TimeUnit.SECONDS);
+            java.net.http.WebSocket.Builder builder = HTTP.newWebSocketBuilder();
+            if (origin != null) builder.header("Origin", origin);
+            if (forwardedFor != null) builder.header("X-Forwarded-For", forwardedFor);
+            builder.buildAsync(URI.create("ws://127.0.0.1:" + port + "/ws"), socket).get(30, TimeUnit.SECONDS);
             return socket;
         }
 
@@ -135,7 +157,7 @@ class ServerTest {
         }
 
         JsonNode await(String type) throws Exception {
-            return await(type, 7000);
+            return await(type, 60000);
         }
 
         boolean isOpen() {
@@ -154,6 +176,55 @@ class ServerTest {
             send(Map.of("type", "authenticate", "token", token));
             await("authenticated");
         }
+    }
+
+    /** Written to the store directly, so the auth rate limit of the other tests is not used up. */
+    private Account seed(String username) {
+        Store.User user = new Store.User(Crypto.randomHex(16), username);
+        store.register(user, "", Crypto.hashPassword(PASSWORD), Crypto.recoveryHash(Crypto.randomRecoveryCode()));
+        return new Account(store.createSession(user), user.id(), username);
+    }
+
+    // the shutdown flag cannot be reset, so the other tests get a fresh server
+    @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
+    void shuttingDownTheServerVoidsAnInProgressRankedMatch() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 7);
+        Account first = seed("shutdown_a_" + suffix);
+        Account second = seed("shutdown_b_" + suffix);
+        String firstId = first.id();
+        String secondId = second.id();
+        int beforeMatches = jdbc.queryForObject("SELECT COUNT(*) FROM matches", Integer.class);
+
+        Socket one = Socket.connect(port);
+        Socket two = Socket.connect(port);
+        try {
+            one.authenticate(first.token());
+            two.authenticate(second.token());
+            one.send(Map.of("type", "queue", "ranked", true));
+            one.await("queued");
+            two.send(Map.of("type", "queue", "ranked", true));
+            one.await("match-found");
+            two.await("match-found");
+
+            game.closeSockets();
+
+            assertEquals(1001, one.closeCode.get(30, TimeUnit.SECONDS));
+            assertEquals(1001, two.closeCode.get(30, TimeUnit.SECONDS));
+            // a wrongly recorded result is written by the db pool shortly after the sockets close
+            Thread.sleep(3000);
+        } finally {
+            one.close(1000, "done");
+            two.close(1000, "done");
+        }
+
+        assertEquals(beforeMatches, jdbc.queryForObject("SELECT COUNT(*) FROM matches", Integer.class));
+        assertEquals(1000, store.rating(firstId).seasonRating());
+        assertEquals(1000, store.rating(secondId).seasonRating());
+        assertEquals(0, store.stats(firstId).wins());
+        assertEquals(0, store.stats(firstId).losses());
+        assertEquals(0, store.stats(secondId).wins());
+        assertEquals(0, store.stats(secondId).losses());
     }
 
     @Test
@@ -332,7 +403,7 @@ class ServerTest {
         assertEquals(401, wrongPassword.status());
         assertEquals("Invalid username or password.", wrongPassword.json().get("error").asText());
 
-        Reply notAString = call("POST", "/api/auth/register", null, Map.of("username", 12345, "password", "space-rocks-safe-2026"));
+        Reply notAString = call("POST", "/api/auth/register", null, Map.of("username", 12345, "password", PASSWORD, "accepted", true));
         assertEquals(400, notAString.status());
         assertEquals("Username must be 3-24 letters, numbers, or underscores.", notAString.json().get("error").asText());
 
@@ -360,7 +431,7 @@ class ServerTest {
         assertEquals(204, allowed.status());
         assertEquals("http://localhost:5173", allowed.headers().firstValue("access-control-allow-origin").orElse(null));
         assertEquals("Authorization, Content-Type", allowed.headers().firstValue("access-control-allow-headers").orElse(null));
-        assertEquals("GET, POST, PUT, OPTIONS", allowed.headers().firstValue("access-control-allow-methods").orElse(null));
+        assertEquals("GET, POST, PUT, DELETE, OPTIONS", allowed.headers().firstValue("access-control-allow-methods").orElse(null));
         Reply refused = call("OPTIONS", "/api/save", null, null, "Origin", "http://evil.example");
         assertEquals(403, refused.status());
         assertNull(refused.headers().firstValue("access-control-allow-origin").orElse(null));

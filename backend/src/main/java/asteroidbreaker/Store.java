@@ -3,17 +3,27 @@ package asteroidbreaker;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** All SQL. Statements inside a TransactionTemplate callback share its connection. */
 @Component
 class Store {
+    private static final Logger log = LoggerFactory.getLogger(Store.class);
+
     record User(String id, String username) {}
 
-    record Credentials(User user, String salt, String passwordHash) {}
+    record Credentials(User user, String salt, String passwordHash, boolean mustChangePassword, String recoveryHash) {}
+
+    /** Who a session token belongs to, and whether that account has to choose a new password first. */
+    record Auth(User user, boolean mustChangePassword) {}
 
     record Rating(int rating, String seasonKey, int seasonRating) {}
 
@@ -23,54 +33,6 @@ class Store {
 
     record LeaderboardRow(String username, int rating) {}
 
-    private static final List<String> SCHEMA = List.of(
-        """
-        CREATE TABLE IF NOT EXISTS users (
-          id TEXT PRIMARY KEY,
-          username TEXT NOT NULL UNIQUE,
-          salt TEXT NOT NULL,
-          password_hash TEXT NOT NULL,
-          created_at BIGINT NOT NULL
-        )""",
-        """
-        CREATE TABLE IF NOT EXISTS sessions (
-          token_hash TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          expires_at BIGINT NOT NULL
-        )""",
-        """
-        CREATE TABLE IF NOT EXISTS saves (
-          user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-          payload TEXT NOT NULL,
-          revision INTEGER NOT NULL,
-          updated_at BIGINT NOT NULL
-        )""",
-        """
-        CREATE TABLE IF NOT EXISTS player_stats (
-          user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-          wins INTEGER NOT NULL DEFAULT 0,
-          losses INTEGER NOT NULL DEFAULT 0
-        )""",
-        """
-        CREATE TABLE IF NOT EXISTS matches (
-          id TEXT PRIMARY KEY,
-          winner_id TEXT NOT NULL REFERENCES users(id),
-          loser_id TEXT NOT NULL REFERENCES users(id),
-          duration_seconds INTEGER NOT NULL,
-          created_at BIGINT NOT NULL,
-          ranked INTEGER NOT NULL DEFAULT 0,
-          winner_rating_delta INTEGER NOT NULL DEFAULT 0,
-          loser_rating_delta INTEGER NOT NULL DEFAULT 0
-        )""",
-        """
-        CREATE TABLE IF NOT EXISTS pvp_ratings (
-          user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-          rating INTEGER NOT NULL DEFAULT 1000,
-          season_key TEXT NOT NULL,
-          season_rating INTEGER NOT NULL DEFAULT 1000,
-          updated_at BIGINT NOT NULL
-        )""");
-
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final long sessionTtlMillis;
@@ -79,11 +41,49 @@ class Store {
         this.jdbc = jdbc;
         this.tx = tx;
         this.sessionTtlMillis = settings.sessionTtlMillis();
-        tx.executeWithoutResult(status -> {
-            // serialises concurrent cold starts
-            jdbc.execute("SELECT pg_advisory_xact_lock(727274)");
-            for (String statement : SCHEMA) jdbc.execute(statement);
-        });
+        migrateWithBackoff();
+    }
+
+    /** The database may still be waking up (a hosted free tier) or restarting; the migrations are safe to repeat. */
+    private void migrateWithBackoff() {
+        long delay = 500;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                Migrations.run(jdbc, tx);
+                return;
+            } catch (DataAccessResourceFailureException | CannotCreateTransactionException e) {
+                // 8 tries, about 30 s of waiting: a 0.1 CPU container starts so slowly that its own first connections
+                // can time out (seen in the load test), well before a database that is merely waking up gives up
+                if (attempt >= 8) throw e;
+                log.warn("Database not reachable for the migrations (attempt {} of 8); retrying in {} ms.", attempt, delay);
+                sleep(delay);
+                delay = Math.min(delay * 2, 8000);
+            }
+        }
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Runs a read that can safely run twice. A connection that broke at once (a stale one) is retried after a short
+     * pause; a wait that already ran into the pool timeout means the database is down, and fails straight away.
+     * Writes are never retried: a repeat could be applied twice.
+     */
+    private <T> T read(Supplier<T> query) {
+        long started = System.nanoTime();
+        try {
+            return query.get();
+        } catch (DataAccessResourceFailureException | CannotCreateTransactionException e) {
+            if (System.nanoTime() - started > 1_000_000_000L) throw e;
+            sleep(250);
+            return query.get();
+        }
     }
 
     static String currentSeason() {
@@ -92,27 +92,28 @@ class Store {
     }
 
     void ping() {
-        jdbc.queryForObject("SELECT 1", Integer.class);
+        read(() -> jdbc.queryForObject("SELECT 1", Integer.class));
     }
 
     // accounts and sessions
 
     /** Throws DuplicateKeyException when the username exists. */
-    void register(User user, String salt, String passwordHash) {
+    void register(User user, String salt, String passwordHash, String recoveryHash) {
         tx.executeWithoutResult(status -> {
             jdbc.update(
-                "INSERT INTO users (id, username, salt, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-                user.id(), user.username(), salt, passwordHash, System.currentTimeMillis());
+                "INSERT INTO users (id, username, salt, password_hash, created_at, recovery_hash) VALUES (?, ?, ?, ?, ?, ?)",
+                user.id(), user.username(), salt, passwordHash, System.currentTimeMillis(), recoveryHash);
             jdbc.update("INSERT INTO player_stats (user_id) VALUES (?)", user.id());
             rating(user.id());
         });
     }
 
     Credentials findCredentials(String username) {
-        List<Credentials> rows = jdbc.query(
-            "SELECT id, username, salt, password_hash FROM users WHERE username = ?",
-            (rs, i) -> new Credentials(new User(rs.getString(1), rs.getString(2)), rs.getString(3), rs.getString(4)),
-            username);
+        List<Credentials> rows = read(() -> jdbc.query(
+            "SELECT id, username, salt, password_hash, must_change_password, recovery_hash FROM users WHERE username = ?",
+            (rs, i) -> new Credentials(new User(rs.getString(1), rs.getString(2)), rs.getString(3), rs.getString(4),
+                rs.getBoolean(5), rs.getString(6)),
+            username));
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -124,14 +125,14 @@ class Store {
         return token;
     }
 
-    User userForToken(String token) {
-        List<User> rows = jdbc.query(
+    Auth authForToken(String token) {
+        List<Auth> rows = read(() -> jdbc.query(
             """
-            SELECT users.id, users.username
+            SELECT users.id, users.username, users.must_change_password
             FROM sessions JOIN users ON sessions.user_id = users.id
             WHERE sessions.token_hash = ? AND sessions.expires_at > ?""",
-            (rs, i) -> new User(rs.getString(1), rs.getString(2)),
-            Crypto.sha256Hex(token), System.currentTimeMillis());
+            (rs, i) -> new Auth(new User(rs.getString(1), rs.getString(2)), rs.getBoolean(3)),
+            Crypto.sha256Hex(token), System.currentTimeMillis()));
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -139,13 +140,89 @@ class Store {
         jdbc.update("DELETE FROM sessions WHERE token_hash = ?", Crypto.sha256Hex(token));
     }
 
+    /** Deletes sessions that expired at or before the given time, in batches so one statement stays short. */
+    int purgeExpiredSessions(long now) {
+        int total = 0;
+        int batch;
+        do {
+            batch = jdbc.update(
+                "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 5000)", now);
+            total += batch;
+        } while (batch == 5000);
+        return total;
+    }
+
+    void revokeSessions(String userId) {
+        jdbc.update("DELETE FROM sessions WHERE user_id = ?", userId);
+    }
+
+    /** Replaces the stored hash (an old scrypt one) unless the password changed in the meantime. */
+    void rehash(String userId, String oldHash, String newHash) {
+        jdbc.update("UPDATE users SET salt = '', password_hash = ? WHERE id = ? AND password_hash = ?", newHash, userId, oldHash);
+    }
+
+    /**
+     * Sets a new password, clears the forced change, signs every other device out and returns a new session token.
+     * Null when the password was changed by someone else since it was checked.
+     */
+    String changePassword(User user, String oldHash, String newHash) {
+        return tx.execute(status -> {
+            int changed = jdbc.update(
+                "UPDATE users SET salt = '', password_hash = ?, must_change_password = FALSE WHERE id = ? AND password_hash = ?",
+                newHash, user.id(), oldHash);
+            if (changed == 0) return null;
+            revokeSessions(user.id());
+            return createSession(user);
+        });
+    }
+
+    /**
+     * Uses up a recovery code: sets the new password and the next code, signs every device out and returns a new
+     * session token. The code is matched in the UPDATE itself, so two requests with the same code cannot both succeed.
+     * Null when the code was already used.
+     */
+    String recover(User user, String usedRecoveryHash, String newHash, String newRecoveryHash) {
+        return tx.execute(status -> {
+            int changed = jdbc.update(
+                "UPDATE users SET salt = '', password_hash = ?, recovery_hash = ?, must_change_password = FALSE WHERE id = ? AND recovery_hash = ?",
+                newHash, newRecoveryHash, user.id(), usedRecoveryHash);
+            if (changed == 0) return null;
+            revokeSessions(user.id());
+            return createSession(user);
+        });
+    }
+
+    void setRecoveryHash(String userId, String recoveryHash) {
+        jdbc.update("UPDATE users SET recovery_hash = ? WHERE id = ?", recoveryHash, userId);
+    }
+
+    /**
+     * Removes the account and everything stored for it. Sessions, save, stats and rating go with the user row
+     * (ON DELETE CASCADE). Matches have no cascade, so the rows in which the user played, as winner or loser, are
+     * deleted first. The opponent's own win and loss counters and rating stay as they are.
+     * The user row is locked before the matches are deleted: a match insert needs a share lock on the user row (foreign
+     * key), so a forfeit being recorded either lands before the match delete and is deleted with the others, or waits
+     * for this transaction and then fails because the user is gone. Without the lock it could commit between the match
+     * delete and the user delete and make the user delete violate the foreign key.
+     */
+    void deleteAccount(String userId) {
+        tx.executeWithoutResult(status -> {
+            // the rating row first, the order recordMatch takes its locks in (rating rows, then the user rows its
+            // matches row refers to); taking the user row first would deadlock with a ranked match being recorded
+            jdbc.queryForList("SELECT user_id FROM pvp_ratings WHERE user_id = ? FOR UPDATE", userId);
+            jdbc.queryForList("SELECT id FROM users WHERE id = ? FOR UPDATE", userId);
+            jdbc.update("DELETE FROM matches WHERE winner_id = ? OR loser_id = ?", userId, userId);
+            jdbc.update("DELETE FROM users WHERE id = ?", userId);
+        });
+    }
+
     // cloud saves: each write is one statement, so two devices saving at once cannot both win
 
     SaveRow findSave(String userId) {
-        List<SaveRow> rows = jdbc.query(
+        List<SaveRow> rows = read(() -> jdbc.query(
             "SELECT payload, revision, updated_at FROM saves WHERE user_id = ?",
             (rs, i) -> new SaveRow(rs.getString(1), rs.getInt(2), rs.getLong(3)),
-            userId);
+            userId));
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -169,10 +246,10 @@ class Store {
     // PvP
 
     Stats stats(String userId) {
-        List<Stats> rows = jdbc.query(
+        List<Stats> rows = read(() -> jdbc.query(
             "SELECT wins, losses FROM player_stats WHERE user_id = ?",
             (rs, i) -> new Stats(rs.getInt(1), rs.getInt(2)),
-            userId);
+            userId));
         return rows.isEmpty() ? new Stats(0, 0) : rows.get(0);
     }
 
@@ -196,7 +273,7 @@ class Store {
     }
 
     List<LeaderboardRow> leaderboard(String season) {
-        return jdbc.query(
+        return read(() -> jdbc.query(
             """
             SELECT users.username, pvp_ratings.season_rating AS rating
             FROM pvp_ratings JOIN users ON users.id = pvp_ratings.user_id
@@ -204,7 +281,7 @@ class Store {
             ORDER BY pvp_ratings.season_rating DESC, pvp_ratings.updated_at ASC
             LIMIT 20""",
             (rs, i) -> new LeaderboardRow(rs.getString(1), rs.getInt(2)),
-            season);
+            season));
     }
 
     /** Stores a finished match and, when ranked, moves both ratings. Returns the winner's rating gain. */
