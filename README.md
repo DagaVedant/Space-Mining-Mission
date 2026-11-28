@@ -4,6 +4,7 @@ An asteroid mining tycoon and space shooter, playable in the browser. Choose **P
 
 Play: https://dagavedant.github.io/Space-Mining-Mission/
 
+
 ## How to play
 
 - WASD to thrust (you drift, so plan your stops), mouse to aim, hold left click to fire.
