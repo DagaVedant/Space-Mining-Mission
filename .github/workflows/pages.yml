@@ -26,7 +26,7 @@ jobs:
       pages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -81,7 +81,7 @@ jobs:
       - name: Build and test
         run: mvn -B -ntp package
         working-directory: backend
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Start the built backend
@@ -136,7 +136,7 @@ jobs:
         uses: actions/dependency-review-action@v4.9.0
       - name: Setup Node for push audit
         if: github.event_name == 'push'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -177,7 +177,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # With no API variable set the step says it checked nothing (a warning), it does not fail and does not pass silently.
