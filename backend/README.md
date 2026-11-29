@@ -50,6 +50,8 @@ Without Java installed, run the tests in the Maven image (PowerShell, from this 
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | comma separated; the origins allowed for CORS **and** for opening `/ws` from a browser. Off Render, pages on `http://localhost:<any port>` and `http://127.0.0.1:<any port>` may open `/ws` too |
 | `SESSION_TTL_DAYS` | `30` | clamped to 1 to 90 |
 | `RENDER` | unset | marks the Render host: the default of `TRUSTED_PROXIES` becomes 1, and local-development origins are no longer added for `/ws` |
+| `RENDER_EXTERNAL_URL` | set by Render | when set, the server requests `<url>/api/live` every 2 minutes so that the free plan does not put it to sleep |
+| `KEEP_AWAKE` | `on` | `off` stops those requests |
 | `TRUSTED_PROXIES` | `1` when `RENDER` is set, else `0` | how many proxies in front of the app add an entry to `X-Forwarded-For`; see Client address |
 | `BREACH_CHECK` | `on` | `off`, `false` or `0` switches the breached-password check off (no outgoing request is made) |
 | `BREACH_CHECK_URL` | `https://api.pwnedpasswords.com/range/` | the range API; only for tests or a mirror |
