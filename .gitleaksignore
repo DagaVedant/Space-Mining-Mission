@@ -1,0 +1,5 @@
+# False positives, one fingerprint per line.
+# A deliberately common password that the end-to-end test expects to be refused.
+504062cf7c34ec1d4f2d9d617d266271c38b0712:scripts/e2e.mjs:generic-api-key:158
+# A made-up request id in a logging test.
+504062cf7c34ec1d4f2d9d617d266271c38b0712:backend/src/test/java/asteroidbreaker/AccountTest.java:generic-api-key:690
