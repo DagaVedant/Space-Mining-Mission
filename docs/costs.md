@@ -5,7 +5,7 @@
 This project is currently configured around free tiers where available.
 
 - GitHub Pages frontend: $0 (within GitHub limits).
-- Render web service (free): $0 direct spend, with free-hour limits and idle sleep behavior.
+- Render web service (free): $0 direct spend. The server keeps itself awake (see the README), which uses about 744 of the workspace's 750 free instance hours a month; when they run out, Render suspends every free web service until the next month.
 - Managed Postgres (Neon via Vercel integration): depends on owner plan/tier.
 - Monitoring workflows (GitHub Actions): low usage, but not zero.
 
@@ -13,7 +13,7 @@ Estimated direct spend right now: **$0-$20/month**, depending on database plan a
 
 ## Uptime Check Effect on Free-Tier Hours
 
-Scheduled uptime checks run every 6 hours (4 runs/day). This can wake sleeping free-tier backend services and consume additional compute hours over a month. Keep this trade-off in mind before tightening check frequency.
+Scheduled uptime checks run every 6 hours (4 runs/day). The web service is already awake all month, so they add no Render hours. Requests that read the database (such as `/api/health`) wake Neon, whose free plan has 100 compute hours a month, so keep frequent checks on `/api/live`.
 
 ## Exact Spend Alert Setup Steps
 

@@ -62,7 +62,7 @@ docker compose up --build
 
 The database is Postgres on [Neon](https://neon.com), created through the Vercel Marketplace (resource `asteroid-breaker-db`). Use its unpooled connection string. The free plan limits monthly compute hours.
 
-On Render's free plan the service sleeps after 15 idle minutes, and the next request waits for a start. In a local test with the container limited to 0.1 CPU and 512 MB (what that plan gives) the server took between 105 and 130 seconds to start answering, mostly JVM and Spring start-up; the 90 s client timeout and the retries in the smoke test are sized with that in mind, but a wake can still take longer than a visitor waits. Sign-in costs about 0.8 s at that size (see `docs/capacity.md`).
+On Render's free plan a service sleeps after 15 idle minutes, and the next request waits for a start. To avoid that, the server requests its own public `/api/live` every 2 minutes (`KeepAwake.java`; `KEEP_AWAKE=off` disables it). This uses about 744 of the 750 free instance hours a workspace gets each month, so do not run a second free web service beside it. It still has to start after a deploy or a restart by Render. In a local test with the container limited to 0.1 CPU and 512 MB (what that plan gives) the server took between 105 and 130 seconds to start answering, mostly JVM and Spring start-up; the 90 s client timeout and the retries in the smoke test are sized with that in mind, but a wake can still take longer than a visitor waits. Sign-in costs about 0.8 s at that size (see `docs/capacity.md`).
 
 It can also run on any persistent host with `docker compose -f backend/compose.yaml up --build`.
 

@@ -40,6 +40,10 @@ class Config {
         config.addDataSourceProperty("loginTimeout", String.valueOf(CONNECT_TIMEOUT_SECONDS));
         config.addDataSourceProperty("socketTimeout", String.valueOf(SOCKET_TIMEOUT_SECONDS));
         config.addDataSourceProperty("tcpKeepAlive", "true");
+        // the server stays up all month (KeepAwake), the free database must not: close idle connections, before the
+        // pool's own keepalive query would reach them, so that it can scale to zero
+        config.setMinimumIdle(0);
+        config.setIdleTimeout(60_000);
         return new HikariDataSource(config);
     }
 
