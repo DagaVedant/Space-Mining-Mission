@@ -33,7 +33,7 @@ export function mountTouchControls(): TouchControls {
     </div>`;
   root.appendChild(panel);
   const state: TouchState = { moveX: 0, moveY: 0, aim: null, firing: false, boosting: false, interacting: false, pulsing: false };
-  const active = new Map<number, { pad: HTMLElement; kind: 'move' | 'aim' }>();
+  const active = new Set<number>();
   const listeners: Array<[HTMLElement, string, EventListener]> = [];
   const listen = (element: HTMLElement, type: string, handler: EventListener): void => {
     element.addEventListener(type, handler);
@@ -66,7 +66,7 @@ export function mountTouchControls(): TouchControls {
     const kind = pad.dataset.pad as 'move' | 'aim';
     listen(pad, 'pointerdown', ((event: PointerEvent) => {
       event.preventDefault();
-      active.set(event.pointerId, { pad, kind });
+      active.add(event.pointerId);
       pad.setPointerCapture(event.pointerId);
       updatePad(event, pad, kind);
     }) as EventListener);

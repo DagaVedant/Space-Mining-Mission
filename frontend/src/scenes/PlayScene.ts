@@ -899,14 +899,10 @@ export class PlayScene extends Phaser.Scene {
     hud.toast('Comet crossing nearby. Catch it before it is gone.', 'good');
   }
 
-  private pulseCooldown(): number {
-    return PULSE_COOLDOWN / (this.voyage.has('pulsecore') ? 2 : 1);
-  }
-
   /** Clears enemy shots and mines close by and throws everything else back. */
   private pulse(): void {
     if (this.paused || this.docked || this.dead || this.warping || this.pulseCd > 0) return;
-    this.pulseCd = this.pulseCooldown();
+    this.pulseCd = PULSE_COOLDOWN / (this.voyage.has('pulsecore') ? 2 : 1);
     const { x, y } = this.player;
     const near = (o: { x: number; y: number }): number => Phaser.Math.Distance.Between(x, y, o.x, o.y);
     for (const e of [...(this.ebullets.getChildren() as EBullet[])]) if (near(e) < PULSE_RADIUS) e.destroy();
@@ -1549,7 +1545,7 @@ export class PlayScene extends Phaser.Scene {
       this.dock();
       return;
     }
-    if (this.gateOpen() && Phaser.Math.Distance.Between(p.x, p.y, this.gx, this.gy) < GATE_R) {
+    if (this.voyage.gateOpen() && Phaser.Math.Distance.Between(p.x, p.y, this.gx, this.gy) < GATE_R) {
       this.warp();
       return;
     }
@@ -1581,10 +1577,6 @@ export class PlayScene extends Phaser.Scene {
     if (!hadVoidSkin && this.save.unlockedSkins.includes('void')) {
       hud.toast('Discovery milestone: Voidglass ship skin unlocked.', 'good');
     }
-  }
-
-  private gateOpen(): boolean {
-    return this.voyage.gateOpen();
   }
 
   private dock(): void {
@@ -1667,7 +1659,7 @@ export class PlayScene extends Phaser.Scene {
       clock: () => this.clock,
       offers: () => this.offers,
       active: () => this.active,
-      gateReady: () => this.gateOpen(),
+      gateReady: () => this.voyage.gateOpen(),
       sell: (ore) => {
         const list = ore === 'all' ? ORE_IDS : [ore];
         let total = 0;
@@ -1862,7 +1854,7 @@ export class PlayScene extends Phaser.Scene {
     }
     sfx.thrust(thrusting ? 0.5 + (this.fuel > 0 ? 0.5 : 0) : 0);
     const near = (o: { x: number; y: number }): boolean => Phaser.Math.Distance.Between(o.x, o.y, this.player.x, this.player.y) < 900;
-    sfx.combat(!this.dead && (this.boss !== null || (this.pirates.getChildren() as Pirate[]).some(near)));
+    sfx.combat(this.boss !== null || (this.pirates.getChildren() as Pirate[]).some(near));
 
     const ptr = this.input.activePointer;
     const shooting = ptr.leftButtonDown() || this.isActionDown('fire') || this.touch.state.firing;
@@ -2602,7 +2594,7 @@ export class PlayScene extends Phaser.Scene {
 
   private updateStation(dt: number): void {
     this.station.rotation += 0.04 * dt;
-    const open = this.gateOpen();
+    const open = this.voyage.gateOpen();
     if (this.voyage.hasGate) {
       this.gate.rotation += (open ? 0.5 : 0.05) * dt;
       this.gate.setTint(open ? 0xffffff : 0x59616b);
@@ -2620,7 +2612,7 @@ export class PlayScene extends Phaser.Scene {
     const dG = Phaser.Math.Distance.Between(p.x, p.y, this.gx, this.gy);
     if (dS < DOCK_R) hud.hint(`${this.settings.bindings.interact} - Dock at station`);
     else if (this.voyage.hasGate && dG < GATE_R + 60) {
-      if (this.gateOpen()) hud.hint(`${this.settings.bindings.interact} - Warp to ${this.voyage.nextName()}`);
+      if (this.voyage.gateOpen()) hud.hint(`${this.settings.bindings.interact} - Warp to ${this.voyage.nextName()}`);
       else {
         const { mission, goal, earned, bossName } = this.voyage.info();
         const requirement = !mission.complete
@@ -2722,7 +2714,7 @@ export class PlayScene extends Phaser.Scene {
     c.fillStyle = '#e8832a';
     c.fillRect(this.cx * k - 4, this.cy * k - 4, 8, 8);
     if (this.voyage.hasGate) {
-      c.strokeStyle = this.gateOpen() ? '#e8832a' : '#59616b';
+      c.strokeStyle = this.voyage.gateOpen() ? '#e8832a' : '#59616b';
       c.beginPath();
       c.arc(this.gx * k, this.gy * k, 4, 0, Math.PI * 2);
       c.stroke();

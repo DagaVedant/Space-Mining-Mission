@@ -99,12 +99,9 @@ function openSocket(base, name) {
     ws.addEventListener("error", () => reject(new Fatal(`${name}: WebSocket could not connect to ${url}`)), { once: true });
   });
   return {
-    name,
-    messages,
     opened,
     send: (message) => ws.send(JSON.stringify(message)),
     close: () => ws.close(1000, "e2e"),
-    closed: () => closed,
     async waitFor(predicate, ms = 15_000) {
       const end = Date.now() + ms;
       while (Date.now() < end) {

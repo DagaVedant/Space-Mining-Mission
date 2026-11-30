@@ -24,7 +24,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const SETUP_TIMEOUT_MS = 120_000;
 
 /** The value at percentile p (0 to 100) of the numbers, by the nearest-rank method; 0 for no numbers. */
-export function percentile(values, p) {
+function percentile(values, p) {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
@@ -54,12 +54,11 @@ const stats = new Map();
 
 function record(route, ms, outcome) {
   let entry = stats.get(route);
-  if (!entry) stats.set(route, (entry = { times: [], ok: 0, rejected: 0, errors: 0, statuses: {} }));
+  if (!entry) stats.set(route, (entry = { times: [], rejected: 0, errors: 0, statuses: {} }));
   entry.times.push(ms);
   entry.statuses[outcome] = (entry.statuses[outcome] ?? 0) + 1;
   if (outcome === "429") entry.rejected += 1;
-  else if (/^[23]/.test(outcome) || outcome === "409") entry.ok += 1;
-  else entry.errors += 1;
+  else if (!/^[23]/.test(outcome) && outcome !== "409") entry.errors += 1;
 }
 
 /** One request, timed and recorded under `route`. Never throws. */

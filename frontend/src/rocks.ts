@@ -24,7 +24,7 @@ export const BLAST_DAMAGE = 60;
 export const BLAST_HULL_DAMAGE = 14;
 
 /** A dense core takes this much off every hit, so light shots barely scratch it. */
-export const DENSE_ARMOR = 8;
+const DENSE_ARMOR = 8;
 /** how far off the glowing spot, in radians, still counts */
 export const WEAK_ARC = 0.55;
 export const WEAK_MULTIPLIER = 2.5;

@@ -609,8 +609,7 @@ class AccountTest {
         String name = "outage_" + suffix();
         String token = register(name, PASSWORD).json().get("token").asText();
         // every pooled connection is taken, so a new request waits for the pool timeout, like it would for a dead database
-        List<java.sql.Connection> held = new java.util.ArrayList<>();
-        for (int i = 0; i < 5; i++) held.add(dataSource.getConnection());
+        List<Connection> held = holdAllConnections();
         try {
             // the process is up, the database is not
             assertEquals(200, call("GET", "/api/live", null, null).status());
@@ -634,7 +633,7 @@ class AccountTest {
             assertTrue(millis < 2 * (Config.POOL_TIMEOUT_MS + 3000), "two more requests took " + millis + " ms");
             System.out.println("outage /api/me and login -> 503 after " + millis + " ms together");
         } finally {
-            for (java.sql.Connection connection : held) connection.close();
+            release(held);
         }
         assertEquals(200, call("GET", "/api/health", null, null).status());
         assertEquals(200, call("GET", "/api/me", token, null).status());

@@ -188,9 +188,7 @@ export class MenuScene extends Phaser.Scene {
         if (wasForced) await this.restoreCloud(notice);
         else this.showHome(loadSave(), notice);
       },
-      rotateRecoveryCode: async (password) => {
-        return await rotateRecoveryCode(password);
-      },
+      rotateRecoveryCode,
       signOut: async () => {
         try {
           await signOut();

@@ -1,7 +1,7 @@
 import { ORES, ORE_IDS, type OreId } from './data';
 import type { Rng } from './rng';
 
-export interface MarketEvent {
+interface MarketEvent {
   ore: OreId;
   mult: number;
   endsAt: number;

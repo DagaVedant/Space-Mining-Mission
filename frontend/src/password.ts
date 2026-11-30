@@ -1,5 +1,5 @@
 export const MIN_NEW_PASSWORD = 15;
-export const MAX_PASSWORD = 128;
+const MAX_PASSWORD = 128;
 
 /**
  * The length rule the server enforces, checked before sending. The server also refuses common,

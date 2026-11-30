@@ -1,7 +1,7 @@
 export type OreId = 'ferrite' | 'cobalt' | 'platinum' | 'voidstone';
 export const ORE_IDS: OreId[] = ['ferrite', 'cobalt', 'platinum', 'voidstone'];
 
-export interface OreDef {
+interface OreDef {
   id: OreId;
   name: string;
   base: number;
@@ -33,7 +33,7 @@ export type UpgradeId =
   | 'repair'
   | 'sprint';
 
-export interface UpgradeDef {
+interface UpgradeDef {
   id: UpgradeId;
   name: string;
   desc: string;
@@ -65,7 +65,7 @@ export const UPGRADES: UpgradeDef[] = [
 
 export type PilotId = 'prospector' | 'vanguard' | 'scout';
 
-export interface PilotDef {
+interface PilotDef {
   id: PilotId;
   name: string;
   description: string;
@@ -82,22 +82,21 @@ export const PILOTS: PilotDef[] = [
 
 export type ShipSkinId = 'industrial' | 'cobalt' | 'ember' | 'void';
 
-export interface ShipSkinDef {
+interface ShipSkinDef {
   id: ShipSkinId;
   name: string;
-  tint: number;
 }
 
 export const SHIP_SKINS: ShipSkinDef[] = [
-  { id: 'industrial', name: 'Industrial', tint: 0xffffff },
-  { id: 'cobalt', name: 'Cobalt Run', tint: 0x7ab8ff },
-  { id: 'ember', name: 'Emberline', tint: 0xff9a62 },
-  { id: 'void', name: 'Voidglass', tint: 0xd996ff },
+  { id: 'industrial', name: 'Industrial' },
+  { id: 'cobalt', name: 'Cobalt Run' },
+  { id: 'ember', name: 'Emberline' },
+  { id: 'void', name: 'Voidglass' },
 ];
 
 export type WeaponId = 'miner' | 'scatter' | 'lance';
 
-export interface WeaponDef {
+interface WeaponDef {
   id: WeaponId;
   name: string;
   description: string;
@@ -135,7 +134,7 @@ export const CAMPAIGN_OBJECTIVES: CampaignObjective[] = [
   { metric: 'pirates', target: 8, description: 'Defeat 8 pirate ships', reward: 8000 },
 ];
 
-export type DiscoveryKind = 'wreck' | 'cache' | 'relic';
+type DiscoveryKind = 'wreck' | 'cache' | 'relic';
 
 export interface DiscoverySite {
   id: string;

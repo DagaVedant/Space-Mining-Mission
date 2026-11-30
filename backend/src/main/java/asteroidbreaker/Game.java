@@ -502,7 +502,6 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
     private void startMatch(Client first, Client second, boolean ranked) {
         User one = first.user;
         User two = second.user;
-        if (one == null || two == null) return;
         Match match = new Match(new Combatant(first, one, 310, 0), new Combatant(second, two, 1190, Math.PI), ranked);
         matches.put(match.id, match);
         first.matchId = match.id;

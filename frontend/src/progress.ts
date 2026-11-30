@@ -330,7 +330,7 @@ export function makeContract(sector: number, now: number, rng: Rng): Contract {
   return { id: nextContractId++, ore, qty, reward, deadline: now + 240 + rng() * 120 };
 }
 
-export interface FulfillResult {
+interface FulfillResult {
   cargo: Cargo;
   done: Contract[];
   expired: Contract[];

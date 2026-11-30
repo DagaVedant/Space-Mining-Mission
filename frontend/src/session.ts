@@ -1,7 +1,7 @@
 import { emptyCargo, newSave, type Cargo, type SaveData } from './progress';
 import type { VoyageMode } from './voyage';
 
-export interface Session {
+interface Session {
   save: SaveData;
   cargo: Cargo;
   pvpRanked: boolean;

@@ -66,8 +66,9 @@ export const BOSS_NAMES: Record<Exclude<BossKind, 'none'>, string> = {
   dread: 'Dreadnought',
 };
 
-export function startRun(home: SaveData, seed = Math.floor(Math.random() * 2 ** 32)): RunState {
+export function startRun(home: SaveData): RunState {
   const { upgrades } = home.company;
+  const seed = Math.floor(Math.random() * 2 ** 32);
   home.run = newRun(seed, 60 + STAKE_PER_LEVEL * upgrades.stake, upgrades.rerolls);
   return home.run;
 }

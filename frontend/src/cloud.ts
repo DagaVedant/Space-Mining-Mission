@@ -12,7 +12,7 @@ export interface AuthState {
   mustChangePassword: boolean;
 }
 
-export interface PvpStats {
+interface PvpStats {
   wins: number;
   losses: number;
   rating: number;
@@ -20,7 +20,7 @@ export interface PvpStats {
   season: string;
 }
 
-export interface PvpLeaderboard {
+interface PvpLeaderboard {
   season: string;
   players: Array<{ rank: number; username: string; rating: number }>;
 }
@@ -65,7 +65,7 @@ const OWNER_KEY = 'rockbreaker-cloud-owner-v1';
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 // the free Render server sleeps when idle and takes about 70 seconds to answer the first request
 export const REQUEST_TIMEOUT_MS = 90_000;
-export const WAKING_NOTICE_MS = 4_000;
+const WAKING_NOTICE_MS = 4_000;
 const MAX_SAFE_RETRIES = 2;
 const RETRY_BASE_MS = 500;
 export const SESSION_EXPIRED = 'Your session has expired. Sign in again.';

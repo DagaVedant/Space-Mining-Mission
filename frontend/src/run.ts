@@ -75,7 +75,7 @@ export interface RunState {
   bossDown: boolean;
 }
 
-export type RunPhase = 'fly' | 'perk' | 'gate';
+type RunPhase = 'fly' | 'perk' | 'gate';
 
 export type BossKind = 'none' | 'mid' | 'dread';
 
@@ -99,7 +99,6 @@ export function depthSector(depth: number): SectorDef {
     flareEvery: template.flareEvery && Math.max(28, template.flareEvery - past * 2),
     stormEvery: template.stormEvery && Math.max(34, template.stormEvery - past * 2),
     wells: Math.min(8, template.wells + Math.floor(past / 3)),
-    planets: template.planets,
     boss: false,
   };
 }
@@ -158,7 +157,7 @@ export function applyPerks(stats: ShipStats, perks: PerkId[]): ShipStats {
   return s;
 }
 
-export function emptyLevels(): Levels {
+function emptyLevels(): Levels {
   const levels = {} as Levels;
   for (const u of UPGRADES) levels[u.id] = 0;
   return levels;

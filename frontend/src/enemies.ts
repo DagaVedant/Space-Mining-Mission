@@ -2,7 +2,7 @@
 
 export type PirateKind = 'raider' | 'interceptor' | 'bomber' | 'gunship' | 'minelayer' | 'scavenger';
 
-export interface PirateDef {
+interface PirateDef {
   name: string;
   texture: string;
   hp: number;

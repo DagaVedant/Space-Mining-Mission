@@ -9,7 +9,6 @@
   --edge: #000000;
   --slot: #8b8b8b;
   --slot-dk: #373737;
-  --slot-lt: #ffffff;
   /* dark enough that the lightest HUD text keeps 4.5:1 even over a white sprite */
   --dark: rgba(0, 0, 0, 0.8);
   --txt: #404040;
@@ -17,9 +16,6 @@
   --ink-dim: #a8a8a8;
   --shadow: #3f3f3f;
   --gold: #ffaa00;
-  --green: #55b13a;
-  --red: #c24848;
-  --blue: #4f86c6;
   --btn: #6f6f6f;
   --btn-hi: #a0a0a0;
   --btn-lo: #3b3b3b;
@@ -287,9 +283,6 @@ button.x {
   width: 0;
   background-color: #7ec850;
 }
-.track.goal i {
-  background-color: #7ec850;
-}
 
 /* ---- HUD ---- */
 #hud {
@@ -411,7 +404,6 @@ td em.down {
   content: '- ';
 }
 .tk em.up::before {
-  content: '+ ';
   content: '\25B2 ';
 }
 .tk em.down::before {
@@ -622,7 +614,6 @@ td em.down {
 }
 .icons {
   display: flex;
-  gap: 0;
 }
 .icons svg {
   width: calc(var(--u) * 21);
@@ -662,7 +653,6 @@ td em.down {
   border-color: #373737 #fff #fff #373737;
   display: grid;
   place-items: center;
-  margin-right: 0;
 }
 .slot .ic {
   width: calc(var(--u) * 42);

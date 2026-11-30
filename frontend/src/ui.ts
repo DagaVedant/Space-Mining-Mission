@@ -54,7 +54,7 @@ const el = (id: string): HTMLElement => document.getElementById(id) as HTMLEleme
 
 export const money = (n: number): string => '$' + Math.round(n).toLocaleString('en-US');
 
-export interface HudState {
+interface HudState {
   hull: number;
   hullMax: number;
   shield: number;
@@ -128,7 +128,6 @@ let hudBuilt = false;
 let shopApi: ShopApi | null = null;
 let shopTimer = 0;
 let pressed = false;
-let toastCount = 0;
 let shopHtml = '';
 let shopTab = '';
 
@@ -313,7 +312,6 @@ export const hud = {
     const t = document.createElement('div');
     t.className = `toast ${kind}`;
     t.textContent = msg;
-    t.dataset.n = String(++toastCount);
     box.appendChild(t);
     while (box.children.length > 5) box.removeChild(box.firstChild as Node);
     window.setTimeout(() => t.classList.add('out'), 4200);
@@ -354,7 +352,7 @@ export const hud = {
   },
 };
 
-export interface OverlayButton {
+interface OverlayButton {
   label: string;
   primary?: boolean;
   onClick: () => void;
@@ -599,7 +597,6 @@ export function showSettings(onClose: () => void = closeOverlay): void {
   for (const input of Array.from(overlay.querySelectorAll<HTMLInputElement>('[data-setting]'))) {
     const key = input.dataset.setting as 'aimSensitivity' | 'volume' | 'hudScale' | 'screenShake' | 'reducedMotion' | 'showTutorial';
     const isToggle = key === 'screenShake' || key === 'reducedMotion' || key === 'showTutorial';
-    input.type = isToggle ? 'checkbox' : 'range';
     if (isToggle) input.checked = settings[key];
     else {
       input.value = String(settings[key]);
@@ -826,10 +823,9 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         <div class="account-actions"><button type="button" data-auth-form="signin">Back to sign in</button></div>
         <p class="account-status" role="status"></p>
       </form>`;
-  const currentSave = save ?? null;
-  const quests = currentSave ? ensureDailyQuests(currentSave, utcDate()) : [];
-  const dailyPanel = currentSave
-    ? `<div class="daily-panel">${quests.map((quest) => dailyQuestRow(quest, currentSave)).join('')}</div>`
+  const quests = save ? ensureDailyQuests(save, utcDate()) : [];
+  const dailyPanel = save
+    ? `<div class="daily-panel">${quests.map((quest) => dailyQuestRow(quest, save)).join('')}</div>`
     : '<p class="menu-note">Start a campaign to take on daily objectives.</p>';
   const pilotOptions = save
     ? PILOTS.filter((pilot) => save.unlockedPilots.includes(pilot.id))
@@ -1410,10 +1406,6 @@ export function closeShop(): void {
   window.clearInterval(shopTimer);
   shopApi = null;
   closeOverlay();
-}
-
-export function refreshShop(): void {
-  renderShop();
 }
 
 export function shopOpen(): boolean {

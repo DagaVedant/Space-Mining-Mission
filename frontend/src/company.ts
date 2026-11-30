@@ -4,7 +4,7 @@ import { claimsFor, type RunEnd, type RunState } from './run';
 
 export type CompanyUpgradeId = 'stake' | 'broker' | 'hull' | 'rerolls' | 'outpost';
 
-export interface CompanyUpgradeDef {
+interface CompanyUpgradeDef {
   id: CompanyUpgradeId;
   name: string;
   desc: string;
@@ -27,7 +27,7 @@ export const COMPANY_UPGRADES: CompanyUpgradeDef[] = [
 ];
 
 export type StatId = 'runs' | 'extracts' | 'bestDepth' | 'volatile' | 'elites' | 'bestStreak' | 'bosses';
-export const STAT_IDS: StatId[] = ['runs', 'extracts', 'bestDepth', 'volatile', 'elites', 'bestStreak', 'bosses'];
+const STAT_IDS: StatId[] = ['runs', 'extracts', 'bestDepth', 'volatile', 'elites', 'bestStreak', 'bosses'];
 
 export interface MilestoneDef {
   id: string;

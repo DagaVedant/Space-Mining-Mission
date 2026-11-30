@@ -9,7 +9,7 @@ type P = [number, number];
 
 export const AST_R = { L: 58, M: 34, S: 19 } as const;
 export type Sz = keyof typeof AST_R;
-export const SIZES: Sz[] = ['L', 'M', 'S'];
+const SIZES: Sz[] = ['L', 'M', 'S'];
 export const VARIANTS = 3;
 
 const TAU = Math.PI * 2;
