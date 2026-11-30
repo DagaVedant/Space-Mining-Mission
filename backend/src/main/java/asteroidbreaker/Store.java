@@ -5,7 +5,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -27,13 +26,7 @@ class Store {
     /** Who a session token belongs to, and whether that account has to choose a new password first. */
     record Auth(User user, boolean mustChangePassword) {}
 
-    record Rating(int rating, String seasonKey, int seasonRating) {}
-
     record SaveRow(String payload, int revision, long updatedAt) {}
-
-    record Stats(int wins, int losses) {}
-
-    record LeaderboardRow(String username, int rating) {}
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -113,8 +106,6 @@ class Store {
             jdbc.update(
                 "INSERT INTO users (id, username, salt, password_hash, created_at, recovery_hash) VALUES (?, ?, ?, ?, ?, ?)",
                 user.id(), user.username(), salt, passwordHash, System.currentTimeMillis(), recoveryHash);
-            jdbc.update("INSERT INTO player_stats (user_id) VALUES (?)", user.id());
-            rating(user.id());
         });
     }
 
@@ -211,24 +202,9 @@ class Store {
         jdbc.update("UPDATE users SET recovery_hash = ? WHERE id = ?", recoveryHash, userId);
     }
 
-    /**
-     * Removes the account and everything stored for it. Sessions, save, stats and rating go with the user row
-     * (ON DELETE CASCADE). Matches have no cascade, so the rows in which the user played, as winner or loser, are
-     * deleted first. The opponent's own win and loss counters and rating stay as they are.
-     * The user row is locked before the matches are deleted: a match insert needs a share lock on the user row (foreign
-     * key), so a forfeit being recorded either lands before the match delete and is deleted with the others, or waits
-     * for this transaction and then fails because the user is gone. Without the lock it could commit between the match
-     * delete and the user delete and make the user delete violate the foreign key.
-     */
+    /** Removes the account and its sessions and cloud save, which cascade from the user row. */
     void deleteAccount(String userId) {
-        tx.executeWithoutResult(status -> {
-            // the rating row first, the order recordMatch takes its locks in (rating rows, then the user rows its
-            // matches row refers to); taking the user row first would deadlock with a ranked match being recorded
-            jdbc.queryForList("SELECT user_id FROM pvp_ratings WHERE user_id = ? FOR UPDATE", userId);
-            jdbc.queryForList("SELECT id FROM users WHERE id = ? FOR UPDATE", userId);
-            jdbc.update("DELETE FROM matches WHERE winner_id = ? OR loser_id = ?", userId, userId);
-            jdbc.update("DELETE FROM users WHERE id = ?", userId);
-        });
+        jdbc.update("DELETE FROM users WHERE id = ?", userId);
     }
 
     // cloud saves: each write is one statement, so two devices saving at once cannot both win
@@ -258,84 +234,4 @@ class Store {
         return row == null ? 0 : row.revision();
     }
 
-    // PvP
-
-    Stats stats(String userId) {
-        List<Stats> rows = read(() -> jdbc.query(
-            "SELECT wins, losses FROM player_stats WHERE user_id = ?",
-            (rs, i) -> new Stats(rs.getInt(1), rs.getInt(2)),
-            userId));
-        return rows.isEmpty() ? new Stats(0, 0) : rows.get(0);
-    }
-
-    /** The player's rating row, created on first use and rolled over when the season changed. */
-    Rating rating(String userId) {
-        String season = currentSeason();
-        long now = System.currentTimeMillis();
-        jdbc.update(
-            "INSERT INTO pvp_ratings (user_id, rating, season_key, season_rating, updated_at) VALUES (?, 1000, ?, 1000, ?) ON CONFLICT(user_id) DO NOTHING",
-            userId, season, now);
-        Rating row = jdbc.queryForObject(
-            "SELECT rating, season_key, season_rating FROM pvp_ratings WHERE user_id = ?",
-            (rs, i) -> new Rating(rs.getInt(1), rs.getString(2), rs.getInt(3)),
-            userId);
-        if (row.seasonKey().equals(season)) return row;
-        // the season is checked again so a match recorded since the read above is not reset
-        jdbc.update(
-            "UPDATE pvp_ratings SET season_key = ?, season_rating = 1000, updated_at = ? WHERE user_id = ? AND season_key <> ?",
-            season, now, userId, season);
-        return new Rating(row.rating(), season, 1000);
-    }
-
-    List<LeaderboardRow> leaderboard(String season) {
-        return read(() -> jdbc.query(
-            """
-            SELECT users.username, pvp_ratings.season_rating AS rating
-            FROM pvp_ratings JOIN users ON users.id = pvp_ratings.user_id
-            WHERE pvp_ratings.season_key = ?
-            ORDER BY pvp_ratings.season_rating DESC, pvp_ratings.updated_at ASC
-            LIMIT 20""",
-            (rs, i) -> new LeaderboardRow(rs.getString(1), rs.getInt(2)),
-            season));
-    }
-
-    /** Stores a finished match and, when ranked, moves both ratings. Returns the winner's rating gain. */
-    int recordMatch(String matchId, boolean ranked, String winnerId, String loserId, long durationSeconds) {
-        Integer change = tx.execute(status -> {
-            int ratingChange = 0;
-            // always in the same order, so two matches between the same players cannot deadlock
-            List<String> ids = Stream.of(winnerId, loserId).sorted().toList();
-            if (ranked) {
-                // both rows are locked before either is read, so matches ending together are counted one by one
-                for (String id : ids) {
-                    rating(id);
-                    jdbc.queryForList("SELECT user_id FROM pvp_ratings WHERE user_id = ? FOR UPDATE", id);
-                }
-                Rating winner = rating(winnerId);
-                Rating loser = rating(loserId);
-                double expected = 1 / (1 + Math.pow(10, (loser.seasonRating() - winner.seasonRating()) / 400.0));
-                ratingChange = (int) Math.max(1, Math.round(32 * (1 - expected)));
-                String update = "UPDATE pvp_ratings SET rating = ?, season_rating = ?, updated_at = ? WHERE user_id = ?";
-                jdbc.update(update,
-                    Math.max(100, winner.rating() + ratingChange),
-                    Math.max(100, winner.seasonRating() + ratingChange),
-                    System.currentTimeMillis(), winnerId);
-                jdbc.update(update,
-                    Math.max(100, loser.rating() - ratingChange),
-                    Math.max(100, loser.seasonRating() - ratingChange),
-                    System.currentTimeMillis(), loserId);
-            }
-            jdbc.update(
-                """
-                INSERT INTO matches (id, winner_id, loser_id, duration_seconds, created_at, ranked, winner_rating_delta, loser_rating_delta)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                matchId, winnerId, loserId, durationSeconds, System.currentTimeMillis(), ranked ? 1 : 0, ratingChange, -ratingChange);
-            for (String id : ids) {
-                String column = id.equals(winnerId) ? "wins" : "losses";
-                jdbc.update("UPDATE player_stats SET " + column + " = " + column + " + 1 WHERE user_id = ?", id);
-            }
-            return ratingChange;
-        });
-        return change == null ? 0 : change;
-    }
 }

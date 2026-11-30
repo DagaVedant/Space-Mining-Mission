@@ -10,11 +10,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,15 +20,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 /**
- * Rate limits and socket caps. The server runs with one proxy in front (TRUSTED_PROXIES=1) and small socket caps,
+ * Rate limits. The server runs with one proxy in front (TRUSTED_PROXIES=1),
  * and keeps the default 12 attempts a minute per client. Each test uses its own client addresses in X-Forwarded-For.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
         "ALLOWED_ORIGINS=http://localhost:5173", "BREACH_CHECK=off", "TRUSTED_PROXIES=1",
-        "HEALTH_LIMIT_PER_MINUTE=5", "SAVE_LIMIT_PER_MINUTE=5", "BAD_TOKEN_LIMIT_PER_MINUTE=5",
-        "WS_MAX_SOCKETS=9", "WS_MAX_SOCKETS_PER_CLIENT=6", "WS_MAX_SOCKETS_PER_ACCOUNT=3"})
+        "HEALTH_LIMIT_PER_MINUTE=5", "SAVE_LIMIT_PER_MINUTE=5", "BAD_TOKEN_LIMIT_PER_MINUTE=5"})
 class LimitsTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -238,58 +235,10 @@ class LimitsTest {
         assertEquals(200, call("GET", "/api/save", first, null, school).status());
     }
 
-    // item 19: sockets per account, per client and in total
-
-    private ServerTest.Socket authenticated(String token, String from) throws Exception {
-        ServerTest.Socket socket = ServerTest.Socket.connect(port, null, from);
-        socket.authenticate(token);
-        return socket;
-    }
-
     private String seededToken(String prefix) {
         Store.User user = new Store.User(Crypto.randomHex(16), prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
         store.register(user, "", "unused", null);
         return store.createSession(user);
     }
 
-    @Test
-    void socketsAreCappedPerAccountPerClientAndInTotal() throws Exception {
-        String a = address();
-        String b = address();
-        List<ServerTest.Socket> open = new ArrayList<>();
-        try {
-            // per account: three sockets are fine, the fourth is refused after it authenticates
-            String x = seededToken("capx_");
-            for (int i = 0; i < 3; i++) open.add(authenticated(x, a));
-            ServerTest.Socket fourth = ServerTest.Socket.connect(port, null, a);
-            open.add(fourth);
-            fourth.send(Map.of("type", "authenticate", "token", x));
-            JsonNode error = fourth.await("error");
-            assertEquals("too_many_connections", error.get("code").asText());
-            assertEquals(1008, fourth.closeCode.get(10, TimeUnit.SECONDS));
-            // the server notices the closed socket a moment after the client does
-            Thread.sleep(700);
-
-            // per client: a is at 3 open sockets; three more accounts' sockets make 6, the seventh is closed at once
-            String y = seededToken("capy_");
-            for (int i = 0; i < 3; i++) open.add(authenticated(y, a));
-            ServerTest.Socket seventh = ServerTest.Socket.connect(port, null, a);
-            open.add(seventh);
-            assertEquals(1013, seventh.closeCode.get(10, TimeUnit.SECONDS));
-
-            // in total: 6 from a, 3 from b make 9; b's fourth is refused although b alone is far below its own limit
-            String z = seededToken("capz_");
-            for (int i = 0; i < 3; i++) open.add(authenticated(z, b));
-            ServerTest.Socket over = ServerTest.Socket.connect(port, null, b);
-            open.add(over);
-            assertEquals(1013, over.closeCode.get(10, TimeUnit.SECONDS));
-        } finally {
-            for (ServerTest.Socket socket : open) socket.close(1000, "done");
-        }
-
-        // closing frees the room again
-        Thread.sleep(1000);
-        ServerTest.Socket again = authenticated(seededToken("capagain_"), a);
-        again.close(1000, "done");
-    }
 }

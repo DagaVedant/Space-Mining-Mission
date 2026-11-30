@@ -1,8 +1,7 @@
 # Asteroid Breaker backend (Java)
 
-The game server, in Java 21 and Spring Boot 3. It is a port of the Node backend kept on the `node-backend` branch: it
-speaks the same HTTP and WebSocket protocol and uses the same Postgres tables, so an existing database works as it is
-(the first start upgrades it, see Migrations).
+The account and cloud-save server, in Java 21 and Spring Boot 3. It is a port of the Node backend kept on the
+`node-backend` branch. Existing databases are upgraded on first start; the migration also removes PvP-only tables.
 
 ## Run
 
@@ -10,7 +9,7 @@ With Docker (Postgres and the app):
 
     docker compose up --build
 
-The API and `/ws` are then on `http://localhost:3001`. Compose also publishes Postgres on `127.0.0.1:5432`.
+The API is then on `http://localhost:3001`. Compose also publishes Postgres on `127.0.0.1:5432`.
 
 Without Docker, against any Postgres (Java 21 and Maven):
 
@@ -29,10 +28,10 @@ is tested against a local stand-in for the range API. They use random names in t
 
 | Test class | What it covers |
 | --- | --- |
-| `ServerTest` | the whole service on a random port: accounts, versioned saves, a ranked match to the end, a disconnect, errors, CORS, `Cache-Control`, sockets closed when their session ends, the session re-checked on `queue`, a server shutdown that must not decide a match |
-| `AccountTest` | password rules, Argon2id and the upgrade of old hashes, recovery codes, forced change, account deletion, usernames (control characters, case), WebSocket origins, headers, request log, summary, database outage (503), a slow database wake, sockets while the database is down, query timeout |
-| `LimitsTest` | per client and per account rate limits, recovery limits, health, unknown token and save write limits, `Retry-After`, `X-Forwarded-For`, socket caps |
-| `MigrationsTest` | upgrading a database made by the first releases without losing data, once-only, concurrent starts, a failing migration |
+| `ServerTest` | account registration, versioned cloud saves, revision checks, and retired multiplayer routes |
+| `AccountTest` | password rules, Argon2id and the upgrade of old hashes, recovery codes, forced change, account deletion, usernames (control characters, case), headers, request log, summary, database outage (503), a slow database wake, query timeout |
+| `LimitsTest` | per client and per account rate limits, recovery limits, health, unknown token and save write limits, `Retry-After`, `X-Forwarded-For` |
+| `MigrationsTest` | upgrading a database made by the first releases, preserving account/save data, removing legacy PvP data, once-only, concurrent starts, a failing migration |
 | `PasswordPolicyTest` | the length, common and context rules and the range-API client (prefix only, one retry, fail open, timeout) |
 | `CryptoTest` | scrypt and Argon2id test vectors, hash format, the limit on concurrent hashes, recovery codes |
 | `LimitsUnitTest` | the rate limiter, the client address, the logged path |
@@ -47,9 +46,9 @@ Without Java installed, run the tests in the Maven image (PowerShell, from this 
 | --- | --- | --- |
 | `DATABASE_URL` | none, required | `postgres://user:pass@host:port/db?params`, converted to a JDBC URL with the query kept; a `connectTimeout`, `socketTimeout` or `loginTimeout` in it overrides the defaults below |
 | `PORT` | `3001` | |
-| `ALLOWED_ORIGINS` | `http://localhost:5173` | comma separated; the origins allowed for CORS **and** for opening `/ws` from a browser. Off Render, pages on `http://localhost:<any port>` and `http://127.0.0.1:<any port>` may open `/ws` too |
+| `ALLOWED_ORIGINS` | `http://localhost:5173` | comma separated; the origins allowed for CORS |
 | `SESSION_TTL_DAYS` | `30` | clamped to 1 to 90 |
-| `RENDER` | unset | marks the Render host: the default of `TRUSTED_PROXIES` becomes 1, and local-development origins are no longer added for `/ws` |
+| `RENDER` | unset | marks the Render host: the default of `TRUSTED_PROXIES` becomes 1 |
 | `RENDER_EXTERNAL_URL` | set by Render | when set, the server requests `<url>/api/live` every 2 minutes so that the free plan does not put it to sleep |
 | `KEEP_AWAKE` | `on` | `off` stops those requests |
 | `TRUSTED_PROXIES` | `1` when `RENDER` is set, else `0` | how many proxies in front of the app add an entry to `X-Forwarded-For`; see Client address |
@@ -59,9 +58,6 @@ Without Java installed, run the tests in the Maven image (PowerShell, from this 
 | `HEALTH_LIMIT_PER_MINUTE` | `60` | `GET /api/health` requests per client address per minute (it runs a database query) |
 | `BAD_TOKEN_LIMIT_PER_MINUTE` | `120` | requests per client address per minute that carry a bearer token the database does not know |
 | `SAVE_LIMIT_PER_MINUTE` | `120` | `PUT /api/save` requests per account per minute |
-| `WS_MAX_SOCKETS` | `400` | open WebSockets in total |
-| `WS_MAX_SOCKETS_PER_CLIENT` | `20` | open WebSockets per client address |
-| `WS_MAX_SOCKETS_PER_ACCOUNT` | `3` | open authenticated WebSockets per account |
 | `LOG_SUMMARY_SECONDS` | `60` | the interval of the summary log line |
 
 Fixed in the code or in `application.properties` (change them there):
@@ -72,7 +68,6 @@ Fixed in the code or in `application.properties` (change them there):
 | database connect, login and socket timeout | 8 s, 8 s, 10 s |
 | database query timeout | 5 s (`spring.jdbc.template.query-timeout`) |
 | HTTP connection read timeout, keep-alive | 10 s, 15 s |
-| WebSocket | 4096 byte messages, idle timeout 2 minutes (the client pings every 2 s), 5 s to authenticate, send timeout about 20 s |
 | breached-password request | 1.5 s per try, one retry |
 
 Credentials are never logged.
@@ -128,11 +123,6 @@ an existing one ignoring case (`Pilot` and `pilot`) is refused with `409`, also 
 once (they wait for each other on an advisory lock). There is no unique index on the lower-case name, so duplicates
 made by older releases keep working; sign in still matches the name exactly.
 
-Ending a session closes its WebSockets with 4001 (an unfinished match is forfeited like any disconnect): logout closes
-the sockets of that session, logout-all, a password change and a recovery close every socket of the account. A socket
-re-checks its session whenever it sends `queue` (one query), because `scripts/force-password-change.sql` runs outside
-the server: a session that is gone closes it with 4001, a forced password change with 4003.
-
 ### Forced password change after a compromise
 
 The owner sets the flag with `scripts/force-password-change.sql` (psql 12 or newer):
@@ -142,8 +132,7 @@ The owner sets the flag with `scripts/force-password-change.sql` (psql 12 or new
 
 In one transaction it sets `users.must_change_password`, deletes the sessions of those accounts and clears their recovery
 codes, and prints how many it changed. While the flag is set the account can sign in (`mustChangePassword: true` in
-the answer), but every other private route and the WebSocket answer `403` with code `password_change_required` (the
-WebSocket sends `{"type":"error","code":"password_change_required"}` and closes with 4003) until
+the answer), but every other private route answers `403` with code `password_change_required` until
 `POST /api/auth/password` succeeds, which clears the flag. Signing out and signing out everywhere are allowed.
 
 ### Expired sessions
@@ -156,14 +145,9 @@ after it expires, as long as the server is running; a server that is asleep dele
 
 ### Deleting an account
 
-`DELETE /api/account {password}` removes the user row; sessions, save, stats and rating go with it (`ON DELETE CASCADE`).
-`matches` has no cascade, so the rows in which the user played, as winner or loser, are deleted first, in the same
-transaction. **Decision for the opponent:** their match history entry for a game against the deleted user is deleted
-with it, so no row that names the deleted user remains. The opponent's own win and loss counters (`player_stats`) and
-rating are not recalculated: they are aggregates that do not identify the deleted user. No endpoint reads the `matches`
-table today, so nothing visible changes for the opponent. The user's open WebSockets are closed (4004) first; a match in
-progress counts as a forfeit for the deleted user and the opponent is told as usual. Hosting providers' own request
-logs and backups are outside the app's reach.
+`DELETE /api/account {password}` removes the user row; sessions and cloud save go with it (`ON DELETE CASCADE`).
+The current migration removes legacy PvP records and ratings from databases created by earlier releases. Hosting
+providers' own request logs and backups are outside the app's reach.
 
 ## Limits
 
@@ -184,19 +168,15 @@ logs and backups are outside the app's reach.
   counter's limiter, at most once per window length, so it is gone within two window lengths of its last use while
   requests keep coming; otherwise at the next request or at a restart. Each limiter also holds at most 20,000 keys
   (expired ones are dropped first, then all). Tested in `LimitsUnitTest`.
-- WebSockets: 400 in total, 20 per client address, 3 per account. A socket over the total or client cap is closed at
-  once with 1013; one over the account cap gets `{"type":"error","code":"too_many_connections"}` and is closed with 1008.
-- Time: a connection may be silent for 10 s while the request is read, idle keep-alive connections close after 15 s,
-  a WebSocket must authenticate within 5 s (the timer does not close a socket whose authentication is waiting for the
-  database) and is closed after 2 minutes without any message. The time to read a body is
+- Time: a connection may be silent for 10 s while the request is read, idle keep-alive connections close after 15 s.
+  The time to read a body is
   bounded per read, not as a whole: a sender that drips one byte every few seconds is limited by the 128 KB body cap,
   not by a total deadline.
-- Messages: at most 60 a second per socket after a burst of 200, as before.
 
 ### Client address
 
 `X-Forwarded-For` is a list: each proxy appends the address it saw, and a client can write anything in front. With
-`TRUSTED_PROXIES=n` the client is the entry `n` places from the right; with fewer entries than that, or none, the socket
+`TRUSTED_PROXIES=n` the client is the entry `n` places from the right; with fewer entries than that, or none, the remote
 address is used. With `0` (local development) the header is ignored, so it cannot be used to dodge a limit. On Render
 the default is 1. **To verify on the host:** the first request that carries the header logs
 `X-Forwarded-For has N entries; TRUSTED_PROXIES is H` (a count, never an address). If Render's edge adds more than
@@ -210,11 +190,7 @@ A request that needs the database waits at most 9 s for a pooled connection (con
 database that suspended after 5 idle minutes and takes several seconds to wake: the first request after a pause waits
 for it instead of failing. A real outage fails after the same 9 s. `/api/live` keeps answering `200`.
 
-A WebSocket whose `authenticate` (or `queue`) finds the database unavailable gets
-`{"type":"error","code":"db_unavailable","message":"The server could not reach its database. Try again shortly."}`; after
-`authenticate` the socket is then closed with **1013** ("try again later", the code also used when the server is
-full), after `queue` it stays open.
-Retries: reads that are safe to repeat (sign-in lookups, saves, stats, leaderboard, `/api/health`) are retried **once**
+Retries: reads that are safe to repeat (sign-in lookups, saves, `/api/health`) are retried **once**
 after 250 ms, but only when the first attempt failed at once (a stale connection); a wait that already used the pool
 timeout is not repeated. Writes are never retried. At startup the migrations are retried up to 8 times with doubling
 pauses (0.5 s to 8 s) while the database wakes up; the pool itself starts even when the database is down.
@@ -228,13 +204,15 @@ again at the next start. A shipped migration is never edited; add the next numbe
 
 | Version | What |
 | --- | --- |
-| 1 | the original tables, `CREATE TABLE IF NOT EXISTS`: a database made by the first releases (which has no `schema_version`) is adopted unchanged |
+| 1 | the original tables, `CREATE TABLE IF NOT EXISTS`: a database made by the first releases (which has no `schema_version`) is adopted |
 | 2 | `users.must_change_password` (default false) and `users.recovery_hash` |
-| 3 | indexes: `pvp_ratings (season_key, season_rating DESC, updated_at ASC)` for the leaderboard, `sessions (user_id)`, `matches (winner_id)` and `matches (loser_id)` for revoking sessions, deleting an account and the foreign key checks |
+| 3 | account-session index and legacy PvP indexes |
+| 4 | drops legacy PvP match, rating and player-stat tables |
 
-If the database is at a newer version than the build, the app starts and logs a warning. The migrations only add
-columns and indexes, so an older build still runs on the upgraded database, but it cannot verify Argon2id hashes: every
-account that has signed in (or registered) since the upgrade could not sign in on it.
+If the database is at a newer version than the build, the app starts and logs a warning. Version 4 drops PvP tables,
+so builds that still depend on PvP are not compatible with databases after that migration. Restore a pre-migration
+database backup before rolling back to one of those builds. Older builds also cannot verify Argon2id hashes: every
+account that has signed in (or registered) since the upgrade could not sign in on them.
 
 ## Logs and metrics
 
@@ -242,9 +220,9 @@ account that has signed in (or registered) since the upgrade could not sign in o
   or address; the path is cut at 120 characters and unusual characters become `?`. Each request has an id (header
   `X-Request-Id` and `[id]` in every log line written while it runs); an unexpected error is logged with the stack trace
   and that id, and the `500` body carries it as `requestId`.
-- Every `LOG_SUMMARY_SECONDS`: `summary window=60s requests=120 ok=110 4xx=9 5xx=1 errors=1 p99_ms=41.2 max_ms=95.0 sockets=3`
-  (requests, status classes, unexpected errors including database outages and failed background tasks, the p99 and
-  maximum latency of the interval, open WebSockets). The p99 comes from up to 10 000 sampled requests per interval.
+- Every `LOG_SUMMARY_SECONDS`: `summary window=60s requests=120 ok=110 4xx=9 5xx=1 errors=1 p99_ms=41.2 max_ms=95.0`
+  (requests, status classes, unexpected errors including database outages and failed background tasks, and the p99 and
+  maximum latency of the interval). The p99 comes from up to 10 000 sampled requests per interval.
 - Render's health check can use `/api/live`, which does not wake the database.
 
 ## How it is built
@@ -253,14 +231,6 @@ account that has signed in (or registered) since the upgrade could not sign in o
   (JSON error bodies, 503 for the database), `Metrics` (summary).
 - `Store` holds all SQL, `Migrations` the schema, `Crypto` the password hashing, token and id code,
   `PasswordPolicy` the password rules, `RateLimiter` and `ClientAddress` the limits.
-- `Game` is the WebSocket handler. One scheduled thread owns the queue, the matches and the combatants and runs the
-  20 Hz tick. Socket events are handed to it, per socket one after another. Database work for a finished match runs
-  on a small pool and returns to the game thread, so it never stalls other matches. A match is marked ended before
-  its result is written, so it is finished only once. When the server shuts down, its sockets are closed with 1001 and
-  the matches in progress are not decided.
-- Writing to a socket can block, so it happens off the game thread, in order for each socket. A client that falls
-  behind misses snapshots; one that stops reading is dropped when Tomcat's send times out (about 20 seconds).
-- A socket that sends more than 60 messages a second (after a burst of 200), or has 256 waiting, is closed with 1008.
 
 ## Differences from the Node backend
 
@@ -272,6 +242,5 @@ account that has signed in (or registered) since the upgrade could not sign in o
   The 96000 character limit is measured on that text.
 - A cloud revision above 2147483647 answers 400. Node sent it to Postgres and answered 500.
 - At most two password hashes run at the same time, to keep memory in bounds on a small instance.
-- Trailing slashes (`/api/me/`) are not routed, and `/ws?x=1` is accepted.
-- The 4096 byte WebSocket limit is enforced by Tomcat (close code 1009), not by the `ws` library.
+- Trailing slashes (`/api/me/`) are not routed.
 - Passwords are Argon2id and new passwords need 15 characters; the Node backend used scrypt and 10.

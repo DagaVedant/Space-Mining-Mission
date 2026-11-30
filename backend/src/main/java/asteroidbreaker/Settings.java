@@ -20,9 +20,6 @@ record Settings(
     int healthPerMinute,
     int savesPerMinute,
     int badTokensPerMinute,
-    int maxSockets,
-    int maxSocketsPerClient,
-    int maxSocketsPerAccount,
     int summarySeconds) {
 
     record DbUrl(String jdbcUrl, String user, String password) {}
@@ -67,9 +64,6 @@ record Settings(
             integer(env, "HEALTH_LIMIT_PER_MINUTE", 60, 1, 100_000),
             integer(env, "SAVE_LIMIT_PER_MINUTE", 120, 1, 100_000),
             integer(env, "BAD_TOKEN_LIMIT_PER_MINUTE", 120, 1, 100_000),
-            integer(env, "WS_MAX_SOCKETS", 400, 1, 100_000),
-            integer(env, "WS_MAX_SOCKETS_PER_CLIENT", 20, 1, 100_000),
-            integer(env, "WS_MAX_SOCKETS_PER_ACCOUNT", 3, 1, 100_000),
             integer(env, "LOG_SUMMARY_SECONDS", 60, 1, 86_400));
     }
 

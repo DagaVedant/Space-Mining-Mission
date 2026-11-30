@@ -1271,7 +1271,6 @@ export class PlayScene extends Phaser.Scene {
       this.reportMilestones(this.voyage.tally('elites'));
     }
     this.earn(bounty);
-    this.voyage.daily('pirates');
     this.voyage.record('pirates');
     this.updateCampaignProgress();
     if (this.voyage.has('leech') && !this.dead) this.hull = Math.min(this.stats.hullMax, this.hull + 15);
@@ -2000,7 +1999,6 @@ export class PlayScene extends Phaser.Scene {
       if (d < 28) {
         if (space > 0) {
           this.cargo[c.ore] += 1;
-          this.voyage.daily('ore');
           this.oreCollected++;
           this.voyage.record('ore');
           this.updateCampaignProgress();

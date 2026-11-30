@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Load test of the real server over HTTP: sign-in (Argon2id), health, leaderboard and cloud-save traffic from several
+// Load test of the real server over HTTP: sign-in (Argon2id), health and cloud-save traffic from several
 // simulated players at once. Node built-ins only (Node 22 or newer).
 //
 //   node scripts/load.mjs [http://127.0.0.1:3001] [--users 10] [--seconds 30] [--think-ms 500]
@@ -101,8 +101,6 @@ async function runPlayer(base, account, endAt, thinkMs) {
     } else if (roll < 0.35) {
       await request(base, "GET /api/health", "GET", "/api/health");
     } else if (roll < 0.65) {
-      await request(base, "GET /api/pvp/leaderboard", "GET", "/api/pvp/leaderboard", { token: account.token });
-    } else if (roll < 0.8) {
       await request(base, "GET /api/save", "GET", "/api/save", { token: account.token });
     } else {
       const reply = await request(base, "PUT /api/save", "PUT", "/api/save", {

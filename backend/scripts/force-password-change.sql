@@ -6,13 +6,13 @@
 --
 -- What it does, in one transaction:
 --   1. must_change_password = TRUE: the account can still sign in, but every route except changing the password
---      (and signing out) answers 403 {"code": "password_change_required"}, and so does the WebSocket, until the
+--      (and signing out) answers 403 {"code": "password_change_required"} until the
 --      player has chosen a new password with POST /api/auth/password. The old password is needed for that call.
 --   2. Deletes every session of the account(s), so nobody stays signed in with a stolen token.
 --   3. Clears the recovery code: someone who held the password could have made a recovery code of their own.
 --      After the forced change the player makes a new one (POST /api/auth/recovery-code).
 -- It prints how many accounts and sessions it touched. Run it with -v ON_ERROR_STOP=1 to stop at the first error.
--- It does not delete saves, ratings or matches.
+-- It does not delete saves.
 
 \set ON_ERROR_STOP on
 \if :{?username}

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// End-to-end test of the real server over HTTP and WebSocket: register, cloud save, a ranked match between two
-// players, password recovery and account deletion. Node built-ins only (fetch, WebSocket); Node 22 or newer.
+// End-to-end test of the real server over HTTP: register, cloud save, password recovery and account deletion.
 //
 //   node scripts/e2e.mjs [http://127.0.0.1:3001]        (or set E2E_BASE_URL)
 //
@@ -78,43 +77,6 @@ function makeClient(base) {
   return { call };
 }
 
-/** A WebSocket with a message log and a wait helper. */
-function openSocket(base, name) {
-  const url = base.replace(/^http/, "ws") + "/ws";
-  const ws = new WebSocket(url);
-  const messages = [];
-  let closed = null;
-  ws.addEventListener("message", (event) => {
-    try {
-      messages.push(JSON.parse(String(event.data)));
-    } catch {
-      messages.push({ type: "unparsed" });
-    }
-  });
-  ws.addEventListener("close", (event) => {
-    closed = { code: event.code };
-  });
-  const opened = new Promise((resolve, reject) => {
-    ws.addEventListener("open", () => resolve(), { once: true });
-    ws.addEventListener("error", () => reject(new Fatal(`${name}: WebSocket could not connect to ${url}`)), { once: true });
-  });
-  return {
-    opened,
-    send: (message) => ws.send(JSON.stringify(message)),
-    close: () => ws.close(1000, "e2e"),
-    async waitFor(predicate, ms = 15_000) {
-      const end = Date.now() + ms;
-      while (Date.now() < end) {
-        const found = messages.find(predicate);
-        if (found) return found;
-        if (closed) return null;
-        await sleep(50);
-      }
-      return null;
-    },
-  };
-}
-
 export function validSave() {
   return {
     v: 5,
@@ -132,12 +94,10 @@ export function validSave() {
 
 async function main() {
   const base = localBaseUrl(process.argv[2] ?? process.env.E2E_BASE_URL ?? "http://127.0.0.1:3001");
-  if (typeof WebSocket === "undefined") throw new Fatal("This test needs a global WebSocket (Node 22 or newer).");
   console.log(`End-to-end test against ${base}`);
   const { call } = makeClient(base);
   const run = random(4);
   const alice = { username: `e2e_a_${run}`, password: `violet harbor ${random(3)} lantern` };
-  const bob = { username: `e2e_b_${run}`, password: `copper meadow ${random(3)} orbit` };
   const created = [];
 
   try {
@@ -183,59 +143,6 @@ async function main() {
     check("saving with the current revision answers 200 and revision 2", reply.status === 200 && reply.json?.revision === 2, JSON.stringify(reply));
     reply = await call("PUT", "/api/save", { token: alice.token, body: { save: { v: 5 }, revision: 2 } });
     check("an invalid save is refused (400)", reply.status === 400, `status ${reply.status}`);
-
-    // a second player, then a ranked match over the WebSocket
-    reply = await call("POST", "/api/auth/register", { body: { username: bob.username, password: bob.password, accepted: true } });
-    must(reply.status === 200, `second register answered ${reply.status}`);
-    bob.token = reply.json.token;
-    created.push(bob);
-
-    const a = openSocket(base, "alice");
-    const b = openSocket(base, "bob");
-    try {
-      await Promise.all([a.opened, b.opened]);
-      a.send({ type: "authenticate", token: alice.token });
-      b.send({ type: "authenticate", token: bob.token });
-      const authA = await a.waitFor((m) => m.type === "authenticated");
-      const authB = await b.waitFor((m) => m.type === "authenticated");
-      check("both sockets authenticate with their session tokens", authA?.username === alice.username && authB?.username === bob.username, JSON.stringify([authA, authB]));
-      a.send({ type: "queue", ranked: true });
-      b.send({ type: "queue", ranked: true });
-      const foundA = await a.waitFor((m) => m.type === "match-found");
-      const foundB = await b.waitFor((m) => m.type === "match-found");
-      check(
-        "ranked match starts for both players",
-        foundA?.ranked === true && foundB?.ranked === true && foundA.opponent === bob.username && foundB.opponent === alice.username,
-        JSON.stringify([foundA, foundB]),
-      );
-      must(foundA && foundB, "no ranked match was found");
-      for (let i = 0; i < 20; i++) {
-        a.send({ type: "input", ax: 0, ay: 0, aim: 0, fire: true, boost: false });
-        b.send({ type: "input", ax: 0, ay: 0, aim: Math.PI, fire: false, boost: false });
-        await sleep(50);
-      }
-      const snapshot = await a.waitFor((m) => m.type === "snapshot" && m.projectiles?.length > 0, 5_000);
-      check("snapshots arrive and show the shots that were fired", !!snapshot && snapshot.players?.length === 2, JSON.stringify(snapshot)?.slice(0, 120));
-      // bob leaves: alice wins by forfeit and the result is rated
-      b.close();
-      const ended = await a.waitFor((m) => m.type === "match-ended", 10_000);
-      check(
-        "when the rival leaves the match ends as a rated win",
-        ended?.winner === foundA.playerId && ended.ranked === true && ended.ratingChange > 0,
-        JSON.stringify(ended),
-      );
-      await sleep(500);
-      reply = await call("GET", "/api/pvp/stats", { token: alice.token });
-      check("winner's record shows 1 win and a higher season rating", reply.json?.wins === 1 && reply.json?.seasonRating > 1000, JSON.stringify(reply.json));
-      reply = await call("GET", "/api/pvp/leaderboard", { token: alice.token });
-      // the board shows the top 20: on a database with other players alice may legitimately not be on it
-      const board = reply.json?.players;
-      const sorted = Array.isArray(board) && board.every((p, i) => typeof p.username === "string" && typeof p.rating === "number" && p.rank === i + 1 && (i === 0 || board[i - 1].rating >= p.rating));
-      check("leaderboard lists the ranked players, best first", reply.status === 200 && sorted && board.length > 0 && (board.length === 20 || board.some((p) => p.username === alice.username)), JSON.stringify(reply.json)?.slice(0, 160));
-    } finally {
-      a.close();
-      b.close();
-    }
 
     // password recovery with the one-time code
     const newPassword = `granite willow ${random(3)} comet`;

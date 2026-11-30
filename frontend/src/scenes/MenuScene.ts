@@ -9,8 +9,6 @@ import {
   currentAuthState,
   deleteAccount,
   SESSION_EXPIRED,
-  fetchPvpLeaderboard,
-  fetchPvpStats,
   passwordChangeRequired,
   recoverAccount,
   rotateRecoveryCode,
@@ -20,8 +18,8 @@ import {
   syncCloudSave,
 } from '../cloud';
 import { buyCompanyUpgrade, collectOutposts } from '../company';
-import { campaignOver, claimDailyQuest, clearSave, loadSave, newSave, persist, restartCampaign, setCloudSyncHandler } from '../progress';
-import { resetSession, session } from '../session';
+import { campaignOver, clearSave, loadSave, newSave, persist, restartCampaign, setCloudSyncHandler } from '../progress';
+import { resetSession } from '../session';
 import { applyGameSettings, closeOverlay, showMenu, type MenuActions } from '../ui';
 import { loadSettings } from '../settings';
 import type { VoyageMode } from '../voyage';
@@ -151,21 +149,6 @@ export class MenuScene extends Phaser.Scene {
         persist(fresh);
         this.begin(fresh);
       },
-      pvp: (ranked) => {
-        if (passwordChangeRequired()) {
-          this.showHome(save, 'Change your password before joining PvP.');
-          return;
-        }
-        if (!currentAccount()) {
-          this.showHome(save, 'Sign in to join online PvP.');
-          return;
-        }
-        this.menuEpoch++;
-        resetSession(save ?? newSave());
-        session.pvpRanked = ranked;
-        closeOverlay();
-        this.scene.start('PvP');
-      },
       authenticate: async (username, password, register, accepted) => {
         const auth = await authenticate(username, password, register, accepted);
         if (auth.state.mustChangePassword) {
@@ -208,7 +191,6 @@ export class MenuScene extends Phaser.Scene {
         clearSave();
         this.showHome(null, 'Your account and its data were deleted.');
       },
-      refresh: () => this.showHome(loadSave()),
       retry,
       selectPilot: (pilot) => {
         if (!save || !save.unlockedPilots.includes(pilot)) return;
@@ -233,45 +215,11 @@ export class MenuScene extends Phaser.Scene {
         persist(save);
         this.showHome(save);
       },
-      claimDaily: (id) => {
-        if (!save) return;
-        if (!claimDailyQuest(save, id)) {
-          this.showHome(save, 'Complete the daily objective before claiming its reward.');
-          return;
-        }
-        persist(save);
-        this.showHome(save);
-      },
+      refresh: () => this.showHome(loadSave()),
       passwordChangeRequired: currentAuthState()?.mustChangePassword ?? false,
     };
     const account = currentAccount();
     showMenu(save, account, actions, notice, this.away);
-    if (account && !passwordChangeRequired()) {
-      const epoch = this.menuEpoch;
-      void fetchPvpStats().then((stats) => {
-        if (!this.activeMenu || epoch !== this.menuEpoch) return;
-        const node = document.getElementById('pvp-stats');
-        if (node) node.textContent = `PvP ${stats.wins}W-${stats.losses}L · Season ${stats.season} #${stats.seasonRating} · Career #${stats.rating}`;
-        void fetchPvpLeaderboard().then((leaderboard) => {
-          if (!this.activeMenu || epoch !== this.menuEpoch) return;
-          const currentNode = document.getElementById('pvp-stats');
-          if (!currentNode) return;
-          const leaders = leaderboard.players.slice(0, 3)
-            .map((player) => `${player.rank}. ${player.username} ${player.rating}`)
-            .join(' | ');
-          currentNode.textContent +=
-            (leaders ? ` · Top: ${leaders}` : ' · No ranked pilots yet');
-        }).catch(() => {
-          if (!this.activeMenu || epoch !== this.menuEpoch) return;
-          const currentNode = document.getElementById('pvp-stats');
-          if (currentNode) currentNode.textContent += ' · Leaderboard unavailable';
-        });
-      }).catch((error: unknown) => {
-        if (!this.activeMenu || epoch !== this.menuEpoch) return;
-        const node = document.getElementById('pvp-stats');
-        if (node) node.textContent = error instanceof Error ? `PvP record unavailable: ${error.message}` : 'PvP record unavailable.';
-      });
-    }
   }
 
   private begin(save: ReturnType<typeof newSave>, mode: VoyageMode = 'campaign'): void {

@@ -1,5 +1,5 @@
-/** Origins the game talks to: the page itself, the API and the PvP WebSocket, as cloud.ts builds them. */
-export function connectSources(apiUrl: string, wsUrl: string): string[] {
+/** Origins the game talks to: the page itself and the cloud-save API. */
+export function connectSources(apiUrl: string): string[] {
   const sources = new Set<string>(["'self'"]);
   const add = (url: string): void => {
     try {
@@ -10,7 +10,6 @@ export function connectSources(apiUrl: string, wsUrl: string): string[] {
   };
   const api = apiUrl.trim().replace(/\/$/, '');
   add(api);
-  add(wsUrl.trim() || (api ? api.replace(/^http/, 'ws') : ''));
   return [...sources];
 }
 

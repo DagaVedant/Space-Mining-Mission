@@ -1,6 +1,6 @@
 # Asteroid Breaker
 
-An asteroid mining tycoon and space shooter, playable in the browser. Choose **PvP** for a live dogfight or **Play against AI** for the mining campaign.
+An asteroid mining tycoon and space shooter, playable in the browser. Play the mining campaign against AI.
 
 Play: https://dagavedant.github.io/Space-Mining-Mission/
 
@@ -15,7 +15,7 @@ Play: https://dagavedant.github.io/Space-Mining-Mission/
 - Pirates steal cargo and flee. Shoot them to get it back. Faster, denser asteroid traffic, stronger black holes and gravity-pulling planets add hazards; being pulled into a planet destroys your ship.
 - Earn each sector's goal to open the warp gate. Six sectors include new pirate classes and a final Dreadnought encounter.
 - Each sector also has a required objective; meet both it and the earnings quota to unlock the gate. Objective completion grants a credit bonus.
-- Upgrade hull capacity and regeneration, sprint fuel recharge, shields, ore scanning and refining. Mining drones target valuable ore faster. Select unlocked pilots and ship skins, and complete rotating daily quests.
+- Upgrade hull capacity and regeneration, sprint fuel recharge, shields, ore scanning and refining. Mining drones target valuable ore faster. Select unlocked pilots and ship skins.
 - Q fires a pulse that clears enemy shots and shoves rocks, then recharges.
 - Some rocks are special: volatile ones explode and chain, crystals pay extra if you hit the glowing point, dense cores shrug off light hits, and comets are fast and rich. Breaking rocks in quick succession builds a streak that drops extra ore.
 - Later sectors and deeper expeditions add shielded gunships (flank them), mine layers, scavengers that race you to loose ore, and elite pirates.
@@ -24,7 +24,6 @@ Play: https://dagavedant.github.io/Space-Mining-Mission/
 - Touch controls support movement, aiming/firing and boosting on mobile layouts. Landscape orientation is recommended.
 - A small round map in the bottom-right corner marks gravity wells, planets, pirates, salvage sites and the warp gate. Pirates and the Dreadnought show visual attack warnings; sector debriefs recap mining, combat, damage and hazard alerts.
 - Find two fixed salvage sites in every sector. Recover wrecks, caches and relics for one-time credits; six discoveries unlock the Voidglass skin. Open the Log button on the contracts panel to review your collection. Sites are optional and never block sector progression.
-- PvP requires an account and an available backend service. Choose casual or seasonal ranked matchmaking, see live connection quality, review your rating and the top three pilots, and rematch after each match.
 
 ## Expeditions and the Company
 
@@ -46,7 +45,7 @@ Stack: Phaser 3, TypeScript, Vite, Vitest. Asteroids, hazards, effects and envir
 
 ## Backend
 
-The backend provides account authentication, versioned cloud saves, casual and ranked PvP matchmaking, authoritative 1v1 combat, seasonal ratings, a leaderboard, and persistent PvP records. The frontend keeps localStorage saves for offline play and migrates existing v1-v4 saves to v5; signed-in saves sync with the backend. Deploy the backend before (or with) a frontend that writes a new save version, and note that a tab still running an older build cannot read a newer cloud save until it is reloaded.
+The backend provides account authentication and versioned cloud saves. The frontend keeps localStorage saves for offline play and migrates existing v1-v4 saves to v5; signed-in saves sync with the backend. Deploy the backend before (or with) a frontend that writes a new save version, and note that a tab still running an older build cannot read a newer cloud save until it is reloaded.
 
 It is written in Java 21 with Spring Boot and needs Postgres. With Docker, nothing else has to be installed:
 
@@ -67,18 +66,18 @@ On Render's free plan a service sleeps after 15 idle minutes, and the next reque
 
 It can also run on any persistent host with `docker compose -f backend/compose.yaml up --build`.
 
-To connect the GitHub Pages frontend, set the repository Actions variables `VITE_API_URL` and `VITE_WS_URL` to the backend HTTPS and WSS base URLs. The Pages workflow injects these at build time; without them, AI play remains available and online features report that the backend is unavailable. GitHub Pages cannot send security headers such as `frame-ancestors`, so the page guards itself instead: inside a frame (`window.top !== window.self`) it does not start the game or read the saved session, and shows a link that opens the game in its own tab (`frontend/src/frame.ts`).
+To connect the GitHub Pages frontend, set the repository Actions variable `VITE_API_URL` to the backend HTTPS base URL. The Pages workflow injects this at build time; without it, AI play remains available and account/cloud-save features report that the backend is unavailable. GitHub Pages cannot send security headers such as `frame-ancestors`, so the page guards itself instead: inside a frame (`window.top !== window.self`) it does not start the game or read the saved session, and shows a link that opens the game in its own tab (`frontend/src/frame.ts`).
 
 ## CI/CD and Operations
 
 `main` and pull requests to `main` run CI in `.github/workflows/pages.yml`:
 
 - Frontend lint, tests, and production build.
-- Backend Maven build and tests with a Postgres service container, a `docker build` of `backend/Dockerfile` (the image Render builds), the tests of `scripts/smoke.mjs` (`node --test scripts/smoke.test.mjs`), then the built jar is started and `scripts/e2e.mjs` runs against it (register, save, ranked match, recovery, delete).
+- Backend Maven build and tests with a Postgres service container, a `docker build` of `backend/Dockerfile` (the image Render builds), the tests of `scripts/smoke.mjs` (`node --test scripts/smoke.test.mjs`), then the built jar is started and `scripts/e2e.mjs` runs against it (register, save, recovery, delete).
 - Secret scanning via gitleaks.
 - Dependency audit step (`dependency-review-action` on PRs, `npm audit` on pushes).
 
-The scans (gitleaks, dependency audit) show a red check when they find something but do not hold back the site; the frontend and backend jobs do. On a push (or a manual run) of `main`, once those two jobs pass, the workflow deploys to GitHub Pages with the same `VITE_API_URL` and `VITE_WS_URL` build variables as before, then runs a read-only smoke test (`scripts/smoke.mjs`) against:
+The scans (gitleaks, dependency audit) show a red check when they find something but do not hold back the site; the frontend and backend jobs do. On a push (or a manual run) of `main`, once those two jobs pass, the workflow deploys to GitHub Pages with `VITE_API_URL`, then runs a read-only smoke test (`scripts/smoke.mjs`) against:
 
 - `SITE_URL` (the deployed Pages URL from the deploy step)
 - the API, taken from `API_LIVE_URL` if set, else from `VITE_API_URL` plus `/api/live`. With neither set the step prints that it checked nothing (a warning) and does not fail.
@@ -91,7 +90,7 @@ Local tools in `scripts/`: `e2e.mjs` (end-to-end test of a running backend), `lo
 
 None is required for CI to pass. Set them to turn the checks on:
 
-- `VITE_API_URL`, `VITE_WS_URL`: build-time backend addresses for the deployed frontend (and the source of the API address for the smoke test and uptime checks).
+- `VITE_API_URL`: build-time backend address for the deployed frontend (and the source of the API address for the smoke test and uptime checks).
 - `API_LIVE_URL`: optional, overrides the `.../api/live` address derived from `VITE_API_URL`.
 - `UPTIME_SITE_URL`, `UPTIME_API_LIVE_URL`: optional, override the addresses of the scheduled uptime check.
 

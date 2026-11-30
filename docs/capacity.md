@@ -1,9 +1,10 @@
-# Capacity and Load Test
+# Capacity and Load Test (Historical Baseline)
 
 Measured on one developer machine on 2026-11-27 with `scripts/load.mjs` and the real backend container
 (`backend/Dockerfile`), limited to **0.1 CPU and 512 MB** (`docker run --cpus 0.1 --memory 512m`), which is what
 Render's smallest plans give. The database was a local Postgres 16 container, so there is no network or TLS delay to a
-hosted database. Treat the numbers as the size of the problem, not as a promise for the live service.
+hosted database. This run predates removal of PvP; leaderboard rows below are historical and are not an available
+route in the current service. Treat the numbers as the size of the problem, not as a promise for the live service.
 
 ## Results
 
@@ -17,7 +18,7 @@ All times are in milliseconds. "Errors" are 5xx answers, timeouts and connection
 | route | requests | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
 | GET /api/health | 29 | 14 | 100 | 101 |
-| GET /api/pvp/leaderboard | 36 | 15 | 153 | 1433 |
+| GET /api/pvp/leaderboard (retired) | 36 | 15 | 153 | 1433 |
 | GET /api/save | 19 | 15 | 101 | 101 |
 | POST /api/auth/login | 10 | 1090 | 3229 | 3229 |
 | PUT /api/save | 32 | 23 | 102 | 137 |
@@ -29,7 +30,7 @@ All times are in milliseconds. "Errors" are 5xx answers, timeouts and connection
 | route | requests | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
 | GET /api/health | 40 | 146 | 714 | 1257 |
-| GET /api/pvp/leaderboard | 72 | 271 | 1838 | 2060 |
+| GET /api/pvp/leaderboard (retired) | 72 | 271 | 1838 | 2060 |
 | GET /api/save | 42 | 263 | 1654 | 1855 |
 | POST /api/auth/login | 25 (24 ok) | 4710 | 6790 | 6937 |
 | PUT /api/save | 43 | 228 | 1763 | 1904 |

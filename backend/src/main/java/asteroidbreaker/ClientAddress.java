@@ -3,7 +3,7 @@ package asteroidbreaker;
 import java.util.regex.Pattern;
 
 /**
- * The address a client really connects from, for rate limits and socket caps.
+ * The address a client really connects from, for rate limits.
  *
  * <p>X-Forwarded-For is a list: every proxy appends the address it saw, and the client can put anything in front.
  * So only the entries our own proxies added can be believed, and those are at the end. With {@code proxies} trusted

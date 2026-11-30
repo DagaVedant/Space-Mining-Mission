@@ -17,7 +17,7 @@ import {
   type UpgradeId,
 } from './data';
 import { newCompany, normalizeCompany, type CompanyState } from './company';
-import { mulberry32, type Rng } from './rng';
+import type { Rng } from './rng';
 import { normalizeRun, type RunState } from './run';
 
 export type Levels = Record<UpgradeId, number>;
@@ -40,9 +40,6 @@ export interface SaveData {
   selectedWeapon: WeaponId;
   unlockedPilots: PilotId[];
   unlockedSkins: ShipSkinId[];
-  dailyQuestDate: string;
-  dailyProgress: Record<DailyMetric, number>;
-  claimedDaily: string[];
   objectiveProgress: number[];
   completedObjectives: number[];
   discoveries: string[];
@@ -50,43 +47,6 @@ export interface SaveData {
   company: CompanyState;
   run: RunState | null;
   updatedAt: number;
-}
-
-export type DailyMetric = 'ore' | 'pirates' | 'credits';
-
-export interface DailyQuest {
-  id: string;
-  description: string;
-  metric: DailyMetric;
-  target: number;
-  reward: number;
-}
-
-const DAILY_QUEST_TEMPLATES: Omit<DailyQuest, 'id'>[] = [
-  { description: 'Collect 20 ore chunks.', metric: 'ore', target: 20, reward: 350 },
-  { description: 'Collect 35 ore chunks.', metric: 'ore', target: 35, reward: 600 },
-  { description: 'Defeat 3 pirate ships.', metric: 'pirates', target: 3, reward: 450 },
-  { description: 'Defeat 5 pirate ships.', metric: 'pirates', target: 5, reward: 750 },
-  { description: 'Earn 1,500 credits.', metric: 'credits', target: 1500, reward: 500 },
-  { description: 'Earn 3,000 credits.', metric: 'credits', target: 3000, reward: 900 },
-  { description: 'Collect 50 ore chunks.', metric: 'ore', target: 50, reward: 900 },
-  { description: 'Defeat 8 pirate ships.', metric: 'pirates', target: 8, reward: 1200 },
-];
-
-export function utcDate(now = Date.now()): string {
-  return new Date(now).toISOString().slice(0, 10);
-}
-
-export function dailyQuestsFor(date: string): DailyQuest[] {
-  let seed = 0;
-  for (const char of date) seed = (seed * 31 + char.charCodeAt(0)) >>> 0;
-  const rng = mulberry32(seed);
-  const options = DAILY_QUEST_TEMPLATES.map((quest) => ({ ...quest }));
-  for (let i = options.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [options[i], options[j]] = [options[j], options[i]];
-  }
-  return options.slice(0, 3).map((quest) => ({ ...quest, id: `${date}-${quest.metric}-${quest.target}` }));
 }
 
 export function emptyCargo(): Cargo {
@@ -100,7 +60,6 @@ export function cargoTotal(c: Cargo): number {
 export function newSave(): SaveData {
   const levels = {} as Levels;
   for (const u of UPGRADES) levels[u.id] = 0;
-  const date = utcDate();
   const save: SaveData = {
     v: 5,
     money: 60,
@@ -115,9 +74,6 @@ export function newSave(): SaveData {
     selectedWeapon: 'miner',
     unlockedPilots: ['prospector'],
     unlockedSkins: ['industrial'],
-    dailyQuestDate: date,
-    dailyProgress: { ore: 0, pirates: 0, credits: 0 },
-    claimedDaily: [],
     objectiveProgress: Array.from({ length: SECTORS.length }, () => 0),
     completedObjectives: [],
     discoveries: [],
@@ -228,7 +184,6 @@ export function addEarnings(save: SaveData, amount: number): void {
   save.money += amount;
   save.lifetime += amount;
   save.sectorEarned += amount;
-  recordDailyProgress(save, 'credits', amount);
   refreshUnlocks(save);
 }
 
@@ -262,36 +217,6 @@ export function recordDiscovery(save: SaveData, id: string): boolean {
   if (!DISCOVERY_SITES.some((site) => site.id === id) || save.discoveries.includes(id)) return false;
   save.discoveries.push(id);
   refreshUnlocks(save);
-  return true;
-}
-
-export function ensureDailyQuests(save: SaveData, date = utcDate()): DailyQuest[] {
-  if (save.dailyQuestDate !== date) {
-    save.dailyQuestDate = date;
-    save.dailyProgress = { ore: 0, pirates: 0, credits: 0 };
-    save.claimedDaily = [];
-  }
-  return dailyQuestsFor(date);
-}
-
-export function recordDailyProgress(save: SaveData, metric: DailyMetric, amount: number): void {
-  ensureDailyQuests(save);
-  if (Number.isFinite(amount) && amount > 0) save.dailyProgress[metric] += amount;
-}
-
-export function claimDailyQuest(save: SaveData, id: string): boolean {
-  const quests = ensureDailyQuests(save);
-  const quest = quests.find((candidate) => candidate.id === id);
-  if (!quest || save.claimedDaily.includes(id) || save.dailyProgress[quest.metric] < quest.target) return false;
-  save.claimedDaily.push(id);
-  save.money += quest.reward;
-  save.lifetime += quest.reward;
-  save.sectorEarned += quest.reward;
-  refreshUnlocks(save);
-  if (quests.every((candidate) => save.claimedDaily.includes(candidate.id))) {
-    const skin = SHIP_SKINS.find((candidate) => !save.unlockedSkins.includes(candidate.id));
-    if (skin) save.unlockedSkins.push(skin.id);
-  }
   return true;
 }
 
@@ -412,13 +337,6 @@ export function normalizeSave(value: unknown): SaveData | null {
   }
   const uniqueCompletedObjectives = [...new Set(completedObjectives)].sort((a, b) => a - b);
   for (const index of uniqueCompletedObjectives) objectiveProgressBySector[index] = CAMPAIGN_OBJECTIVES[index].target;
-  const rawProgress = data.dailyProgress;
-  const progress = rawProgress && typeof rawProgress === 'object' && !Array.isArray(rawProgress)
-    ? rawProgress as Record<string, unknown>
-    : {};
-  const claimedDaily = Array.isArray(data.claimedDaily)
-    ? data.claimedDaily.filter((id): id is string => typeof id === 'string')
-    : [];
   const knownDiscoveryIds = new Set(DISCOVERY_SITES.map((site) => site.id));
   const discoveries = Array.isArray(data.discoveries)
     ? [...new Set(data.discoveries.filter((id): id is string => typeof id === 'string' && knownDiscoveryIds.has(id)))]
@@ -440,13 +358,6 @@ export function normalizeSave(value: unknown): SaveData | null {
     selectedWeapon,
     unlockedPilots: [...new Set(['prospector' as PilotId, ...unlockedPilots])],
     unlockedSkins: [...new Set(['industrial' as ShipSkinId, ...unlockedSkins])],
-    dailyQuestDate: typeof data.dailyQuestDate === 'string' ? data.dailyQuestDate : base.dailyQuestDate,
-    dailyProgress: {
-      ore: typeof progress.ore === 'number' && Number.isFinite(progress.ore) ? Math.max(0, progress.ore) : 0,
-      pirates: typeof progress.pirates === 'number' && Number.isFinite(progress.pirates) ? Math.max(0, progress.pirates) : 0,
-      credits: typeof progress.credits === 'number' && Number.isFinite(progress.credits) ? Math.max(0, progress.credits) : 0,
-    },
-    claimedDaily,
     objectiveProgress: objectiveProgressBySector,
     completedObjectives: uniqueCompletedObjectives,
     discoveries,

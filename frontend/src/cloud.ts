@@ -4,25 +4,11 @@ export interface Account {
   id: string;
   username: string;
 }
-
 export interface AuthState {
   token: string;
   user: Account;
   revision: number;
   mustChangePassword: boolean;
-}
-
-interface PvpStats {
-  wins: number;
-  losses: number;
-  rating: number;
-  seasonRating: number;
-  season: string;
-}
-
-interface PvpLeaderboard {
-  season: string;
-  players: Array<{ rank: number; username: string; rating: number }>;
 }
 
 interface SaveResponse {
@@ -439,28 +425,4 @@ async function sync(save: SaveData): Promise<void> {
     }
     await putSave(state, save);
   }
-}
-
-export function websocketUrl(): string {
-  const configured = import.meta.env.VITE_WS_URL as string | undefined;
-  if (configured) return configured;
-  const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
-  if (apiUrl) return apiUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
-  return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
-}
-
-export function accountToken(): string | null {
-  return authState()?.token ?? null;
-}
-
-export async function fetchPvpStats(): Promise<PvpStats> {
-  const state = authState();
-  if (!state) throw new Error('Sign in to view your PvP record.');
-  return await request<PvpStats>('/api/pvp/stats', {}, state.token);
-}
-
-export async function fetchPvpLeaderboard(): Promise<PvpLeaderboard> {
-  const state = authState();
-  if (!state) throw new Error('Sign in to view the ranked leaderboard.');
-  return await request<PvpLeaderboard>('/api/pvp/leaderboard', {}, state.token);
 }

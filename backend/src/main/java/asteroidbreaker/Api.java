@@ -3,18 +3,13 @@ package asteroidbreaker;
 import asteroidbreaker.Errors.Failure;
 import asteroidbreaker.Store.Auth;
 import asteroidbreaker.Store.Credentials;
-import asteroidbreaker.Store.LeaderboardRow;
-import asteroidbreaker.Store.Rating;
 import asteroidbreaker.Store.SaveRow;
-import asteroidbreaker.Store.Stats;
 import asteroidbreaker.Store.User;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -43,7 +38,6 @@ class Api implements ErrorController {
     private final Store store;
     private final Settings settings;
     private final PasswordPolicy passwords;
-    private final Game game;
     /** Every request that checks or sets a password, per client address. */
     private final RateLimiter clients;
     /** Failed password checks (sign in, change, new recovery code, delete) per account: 10 per 15 minutes. */
@@ -59,11 +53,10 @@ class Api implements ErrorController {
     private final RateLimiter saveWrites;
     private volatile boolean forwardedForLogged;
 
-    Api(Store store, Settings settings, PasswordPolicy passwords, Game game) {
+    Api(Store store, Settings settings, PasswordPolicy passwords) {
         this.store = store;
         this.settings = settings;
         this.passwords = passwords;
-        this.game = game;
         this.clients = new RateLimiter(settings.authPerMinute(), MINUTE);
         this.healthChecks = new RateLimiter(settings.healthPerMinute(), MINUTE);
         this.badTokens = new RateLimiter(settings.badTokensPerMinute(), MINUTE);
@@ -139,8 +132,6 @@ class Api implements ErrorController {
         requireSession(request, true);
         String token = bearerToken(request);
         store.deleteSession(token);
-        // the sockets that signed in with this session end with it; a match in progress is forfeited
-        game.disconnectSession(Crypto.sha256Hex(token));
         return ResponseEntity.status(204).build();
     }
 
@@ -148,7 +139,6 @@ class Api implements ErrorController {
     ResponseEntity<String> logoutAll(HttpServletRequest request) {
         User user = requireSession(request, true).user();
         store.revokeSessions(user.id());
-        game.disconnectAccount(user.id(), 4001, "session-ended");
         return ResponseEntity.status(204).build();
     }
 
@@ -165,8 +155,6 @@ class Api implements ErrorController {
         if (next.equals(current)) throw new Failure(400, "Choose a password that is different from the current one.", "weak_password");
         String token = store.changePassword(user, row.passwordHash(), Crypto.hashPassword(next));
         if (token == null) throw new Failure(409, "Your password was changed somewhere else. Sign in again.", "conflict");
-        // every older session is revoked, so every open socket of the account is signed out too
-        game.disconnectAccount(user.id(), 4001, "session-ended");
         return Json.entity(200, Json.obj("token", token));
     }
 
@@ -195,7 +183,6 @@ class Api implements ErrorController {
         String token = store.recover(row.user(), row.recoveryHash(), Crypto.hashPassword(next), Crypto.recoveryHash(newCode));
         if (token == null) throw new Failure(401, "That username or recovery code is not right.", "invalid_recovery");
         recoverFailures.reset(account);
-        game.disconnectAccount(row.user().id(), 4001, "session-ended");
         return signedIn(row.user(), token, newCode, false);
     }
 
@@ -210,14 +197,12 @@ class Api implements ErrorController {
         return Json.entity(200, Json.obj("recoveryCode", code));
     }
 
-    /** Deletes the account and all of its data; see Store.deleteAccount for what happens to match history. */
+    /** Deletes the account and its cloud save. */
     @DeleteMapping("/api/account")
     ResponseEntity<String> deleteAccount(HttpServletRequest request) {
         limit(request);
         User user = requireUser(request);
         confirmPassword(user, text(body(request), "password"));
-        // sockets first, so a match in progress ends before its rows are removed
-        game.disconnectAccount(user.id());
         store.deleteAccount(user.id());
         return ResponseEntity.status(204).build();
     }
@@ -260,30 +245,6 @@ class Api implements ErrorController {
             return Json.entity(409, Json.obj("error", "Cloud save changed on another device.", "revision", store.currentRevision(user.id())));
         }
         return Json.entity(200, Json.obj("revision", written, "updatedAt", now));
-    }
-
-    @GetMapping("/api/pvp/stats")
-    ResponseEntity<String> pvpStats(HttpServletRequest request) {
-        User user = requireUser(request);
-        Stats stats = store.stats(user.id());
-        Rating rating = store.rating(user.id());
-        return Json.entity(200, Json.obj(
-            "wins", stats.wins(),
-            "losses", stats.losses(),
-            "rating", rating.rating(),
-            "seasonRating", rating.seasonRating(),
-            "season", rating.seasonKey()));
-    }
-
-    @GetMapping("/api/pvp/leaderboard")
-    ResponseEntity<String> leaderboard(HttpServletRequest request) {
-        requireUser(request);
-        String season = Store.currentSeason();
-        List<Object> players = new ArrayList<>();
-        for (LeaderboardRow row : store.leaderboard(season)) {
-            players.add(Json.obj("rank", players.size() + 1, "username", row.username(), "rating", row.rating()));
-        }
-        return Json.entity(200, Json.obj("season", season, "players", players));
     }
 
     /** Where the servlet container sends errors it raised itself, such as a malformed request line. */

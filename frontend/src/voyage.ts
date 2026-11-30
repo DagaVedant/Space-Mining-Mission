@@ -23,10 +23,8 @@ import {
   objectiveProgress,
   persist,
   recordCampaignProgress,
-  recordDailyProgress,
   statsFor,
   type Cargo,
-  type DailyMetric,
   type SaveData,
   type ShipStats,
 } from './progress';
@@ -112,8 +110,6 @@ export class Voyage {
       levels: run.levels,
       sector: Math.min(run.depth, SECTORS.length - 1),
       won: false,
-      dailyProgress: { ...home.dailyProgress },
-      claimedDaily: [...home.claimedDaily],
       unlockedPilots: [...home.unlockedPilots],
       unlockedSkins: [...home.unlockedSkins],
       discoveries: [],
@@ -203,11 +199,6 @@ export class Voyage {
 
   earn(amount: number): void {
     addEarnings(this.save, amount);
-    if (this.run) recordDailyProgress(this.home, 'credits', amount);
-  }
-
-  daily(metric: DailyMetric, amount = 1): void {
-    recordDailyProgress(this.home, metric, amount);
   }
 
   /** Company records only move on expeditions. Returns any milestone this reached. */

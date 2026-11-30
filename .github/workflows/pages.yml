@@ -37,12 +37,11 @@ jobs:
         working-directory: frontend
       - run: npm test
         working-directory: frontend
-      # the same build variables as the original deploy workflow; unset variables give an empty value
+      # the API address is optional for offline play and local-only builds
       - run: npm run build
         working-directory: frontend
         env:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
-          VITE_WS_URL: ${{ vars.VITE_WS_URL }}
       - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
       - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

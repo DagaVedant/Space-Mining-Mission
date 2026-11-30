@@ -37,21 +37,18 @@
 
       <h2>What we store if you create an account</h2>
       <ul>
-        <li><b>Username.</b> Other players see it in PvP matches and on the ranked leaderboard.</li>
+        <li><b>Username.</b> Used to identify your account.</li>
         <li><b>Password, as a hash only.</b> The server keeps a salted Argon2id hash and never stores the password itself. An account made before this was introduced keeps an older scrypt hash until its next sign-in, when it is replaced.</li>
         <li><b>Recovery code, as a hash only.</b> It is shown to you once and lets you reset a forgotten password. There is no email address and no email reset.</li>
         <li><b>Sessions.</b> When you sign in your browser receives a random token; the server stores only a SHA-256 hash of it, your account id and its expiry time.</li>
         <li><b>Cloud save.</b> Your game progress, so it follows you to other devices, with a revision number and the time of the last change.</li>
-        <li><b>PvP record.</b> Wins and losses, and your career and season ratings with the time they last changed.</li>
-        <li><b>Match records.</b> One record for every finished PvP match, casual or ranked: the two players, the winner, how long it lasted, when it happened, whether it was ranked, and the rating change of each player. Ranked matches are what move the ratings and the leaderboard.</li>
         <li><b>Account creation date.</b> The date and time your account was created.</li>
       </ul>
       <p>We do not ask for your name, email address, phone number or location. When you create an account you tick a box to say you are 13 or older and agree to the Terms and this policy; the server requires the box to be ticked but does not store your answer.</p>
 
       <h2>What the server sees but does not store</h2>
       <ul>
-        <li><b>Your IP address, and the username you type when you sign in.</b> The server keeps them in memory, never in the database, to count requests and failed sign-ins and to refuse a client that sends too many. It keeps one counter per IP address for requests, health checks, password resets and unknown session tokens, and one counter per username for failed sign-ins and failed password resets (also for a username that has no account). Each counter has the time its window ends: one minute for the request counters, 15 minutes for failed sign-ins and 60 minutes for password resets. Cloud saves are limited with a counter for your account id. While a PvP connection is open, the server also remembers its IP address to cap the connections from one address; that goes when the connection closes.</li>
-        <li><b>Live match data.</b> During a PvP match the server holds positions, shots and health in memory and passes them to your opponent. Only the result is stored.</li>
+        <li><b>Your IP address, and the username you type when you sign in.</b> The server keeps them in memory, never in the database, to count requests and failed sign-ins and to refuse a client that sends too many. It keeps one counter per IP address for requests, health checks, password resets and unknown session tokens, and one counter per username for failed sign-ins and failed password resets (also for a username that has no account). Each counter has the time its window ends: one minute for the request counters, 15 minutes for failed sign-ins and 60 minutes for password resets. Cloud saves are limited with a counter for your account id.</li>
         <li><b>Server log lines.</b> The server writes one line per request with the method, the path, the result code and how long it took, plus a short summary of request counts every minute. These lines contain no username, IP address, password, recovery code or session token. Render keeps them as part of its logs.</li>
       </ul>
 
@@ -69,16 +66,15 @@
       <h2>Who receives data</h2>
       <ul>
         <li><b>GitHub Pages</b> (GitHub, Inc.) hosts the game's web pages. It receives the usual request data, such as your IP address and browser type, when you load the site.</li>
-        <li><b>Render</b> (Render Services, Inc.) runs the game server. All account, save and PvP requests go through it, and it keeps request logs.</li>
+        <li><b>Render</b> (Render Services, Inc.) runs the game server. All account and save requests go through it, and it keeps request logs.</li>
         <li><b>Neon</b> (provisioned through Vercel) hosts the database that holds the account data listed above.</li>
         <li><b>Have I Been Pwned</b> (Pwned Passwords range API): when you choose a new password, the server sends only the first 5 characters of the password's SHA-1 hash to check it against known data breaches. Neither the password nor its full hash is sent, and the request comes from our server, so your own IP address is not passed on. If the service does not answer in time, the password is accepted without the check.</li>
-        <li><b>Other players</b> see your username, your ship during a match and leaderboard ratings.</li>
       </ul>
       <p>These providers may process data in the United States or other countries under their own privacy policies. The game loads no fonts, scripts or images from other sites. We do not sell or share data with anyone else.</p>
 
       <h2>How long data is kept</h2>
       <ul>
-        <li>Account, recovery code hash, cloud save and PvP record: until you delete your account.</li>
+        <li>Account, recovery code hash and cloud save: until you delete your account.</li>
         <li>Sessions: a session stops working when you sign out, use "Sign out everywhere", change or reset your password, or after 30 days. The server deletes expired session rows from the database about a minute after it starts and then once an hour while it runs, so an expired row can remain for up to an hour (longer if the server is asleep).</li>
         <li>IP addresses and usernames in rate-limit counters: in server memory only, never in the database. The server is kept awake all month, so it does not clear them by going to sleep. A counter is deleted by a sweep that runs when a request reaches that kind of counter, at most once per window length, so it is gone by the first sweep after its window ends: within two window lengths of its last use while requests keep coming (about 2 minutes for the request counters, 30 minutes for failed sign-ins, 2 hours for password resets). If no request comes, entries stay until the next request, or until the server restarts or is redeployed, which clears all of them at once. Each kind of counter holds at most 20,000 entries; when it is full, expired entries are dropped first and then all of them.</li>
         <li>Hosting request logs, and any database backups or history the database host keeps: as long as GitHub, Render and Neon keep them under their own policies. The game does not make its own backups, so deleted data may remain in a provider's backup for a while.</li>
@@ -86,16 +82,16 @@
       </ul>
 
       <h2>Deleting your account</h2>
-      <p>Open <b>Account</b> in the game menu, enter your password, type DELETE and confirm. This permanently deletes your account, sessions, recovery code, cloud save, stats, ratings and match records from the database, and removes the game data kept in that browser. It cannot be undone. A match record names both players, so the whole record is deleted, including the part that names your opponent. The wins, losses and rating points your opponent already earned are not changed.</p>
+      <p>Open <b>Account</b> in the game menu, enter your password, type DELETE and confirm. This permanently deletes your account, sessions, recovery code and cloud save from the database, and removes the game data kept in that browser. It cannot be undone.</p>
       <p>If you can no longer sign in and have lost your recovery code, open an issue (see Contact) without posting any password or code, and we will work out with you how to confirm the account is yours.</p>
 
       <h2>Why we use your data</h2>
-      <p>Only to run the game. The account, session, cloud save, PvP record and match records are needed to give you an account, keep your progress and run PvP and the leaderboard, which is what you ask for when you create an account. The in-memory counters in this policy are used only to keep the server working for everyone by refusing abusive traffic. Nothing is used for advertising, profiling or analytics, and nothing is sold.</p>
+      <p>Only to run the game. The account, session and cloud save are needed to give you an account and keep your progress. The in-memory counters in this policy are used only to keep the server working for everyone by refusing abusive traffic. Nothing is used for advertising, profiling or analytics, and nothing is sold.</p>
 
       <h2>Your rights</h2>
       <p>Depending on where you live, data protection law may give you these rights over the data we hold about you. This is what we can do for each, in practice:</p>
       <ul>
-        <li><b>Access.</b> Most of what we hold is visible to you in the game: your username, your cloud save and your PvP record. You can ask for a copy of the rest (your account creation date and your match records).</li>
+        <li><b>Access.</b> Your username and cloud save are visible to you in the game. You can ask for a copy of your account creation date.</li>
         <li><b>Correction.</b> You can change your password and your save yourself. A username cannot be renamed; if you want a different one, you can create a new account and delete the old one. If anything else we hold about you is wrong, ask and we will correct it.</li>
         <li><b>Deletion.</b> You can delete your account yourself, at any time, as described above.</li>
         <li><b>Objection.</b> You can object to our use of your data. We will consider every request. The short-lived counters that protect the server cannot be switched off for one person while the server still runs, so if you object to those, the way to stop them is not to use the online features.</li>

@@ -53,14 +53,9 @@ describe('keyboard aiming', () => {
 });
 
 describe('content security policy', () => {
-  it('allows the configured API and its WebSocket origin only', () => {
-    expect(connectSources('https://api.example.com/', '')).toEqual(["'self'", 'https://api.example.com', 'wss://api.example.com']);
-    expect(connectSources('https://api.example.com', 'wss://ws.example.com/ws')).toEqual([
-      "'self'",
-      'https://api.example.com',
-      'wss://ws.example.com',
-    ]);
-    expect(connectSources('', '')).toEqual(["'self'"]);
+  it('allows only the configured cloud-save API origin', () => {
+    expect(connectSources('https://api.example.com/')).toEqual(["'self'", 'https://api.example.com']);
+    expect(connectSources('')).toEqual(["'self'"]);
   });
 
   it('keeps scripts to the site itself', () => {

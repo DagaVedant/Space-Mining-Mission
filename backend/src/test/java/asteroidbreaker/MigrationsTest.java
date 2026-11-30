@@ -87,21 +87,22 @@ class MigrationsTest {
         db.jdbc().update("INSERT INTO player_stats VALUES ('u1', 4, 2), ('u2', 2, 4)");
         db.jdbc().update("INSERT INTO matches VALUES ('m1', 'u1', 'u2', 61, 7000, 1, 16, -16), ('m2', 'u2', 'u1', 30, 8000, 0, 0, 0)");
         db.jdbc().update("INSERT INTO pvp_ratings VALUES ('u1', 1016, '2026-S4', 1016, 7000), ('u2', 984, '2026-S4', 984, 7000)");
-        List<String> untouched = List.of("sessions", "saves", "player_stats", "matches", "pvp_ratings");
+        List<String> untouched = List.of("sessions", "saves");
         Map<String, List<Map<String, Object>>> before = new java.util.LinkedHashMap<>();
         for (String table : untouched) before.put(table, rows(db, "SELECT * FROM " + table + " ORDER BY 1, 2"));
         List<Map<String, Object>> usersBefore = rows(db, "SELECT id, username, salt, password_hash, created_at FROM users ORDER BY id");
         assertEquals(2, usersBefore.size());
 
-        assertEquals(3, Migrations.run(db.jdbc(), db.tx()));
+        assertEquals(4, Migrations.run(db.jdbc(), db.tx()));
 
         // recorded in order, once
         List<Map<String, Object>> versions = rows(db, "SELECT version, name, applied_at FROM schema_version ORDER BY version");
-        assertEquals(List.of(1, 2, 3), versions.stream().map(row -> row.get("version")).toList());
-        assertEquals(List.of("initial schema", "account security columns", "indexes"), versions.stream().map(row -> row.get("name")).toList());
+        assertEquals(List.of(1, 2, 3, 4), versions.stream().map(row -> row.get("version")).toList());
+        assertEquals(List.of("initial schema", "account security columns", "indexes", "remove PvP data"),
+            versions.stream().map(row -> row.get("name")).toList());
         assertTrue(versions.stream().allMatch(row -> (Long) row.get("applied_at") > 0));
 
-        // every old value is still there, byte for byte
+        // account and save data is preserved byte for byte
         assertEquals(usersBefore, rows(db, "SELECT id, username, salt, password_hash, created_at FROM users ORDER BY id"));
         for (String table : untouched) assertEquals(before.get(table), rows(db, "SELECT * FROM " + table + " ORDER BY 1, 2"), table);
 
@@ -113,8 +114,16 @@ class MigrationsTest {
             assertEquals(null, account.get("recovery_hash"));
         }
 
-        // the indexes exist and the old scrypt passwords still verify
-        assertTrue(indexes(db).containsAll(List.of("pvp_ratings_leaderboard", "sessions_user_id", "matches_winner_id", "matches_loser_id")), indexes(db).toString());
+        // legacy PvP data is removed and the account-session index remains
+        assertTrue(indexes(db).contains("sessions_user_id"), indexes(db).toString());
+        assertFalse(indexes(db).contains("pvp_ratings_leaderboard"));
+        assertFalse(indexes(db).contains("matches_winner_id"));
+        assertFalse(indexes(db).contains("matches_loser_id"));
+        for (String table : List.of("player_stats", "matches", "pvp_ratings")) {
+            assertEquals(0, db.jdbc().queryForObject(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+                Integer.class, db.schema(), table), table);
+        }
         Map<String, Object> alice = db.jdbc().queryForMap("SELECT salt, password_hash FROM users WHERE username = 'alice'");
         assertTrue(Crypto.verifyPassword("an-old-password-one", (String) alice.get("salt"), (String) alice.get("password_hash")));
         assertFalse(Crypto.verifyPassword("an-old-password-two", (String) alice.get("salt"), (String) alice.get("password_hash")));
@@ -127,7 +136,7 @@ class MigrationsTest {
 
         // the upgraded database has exactly the structure of a brand new one
         Db fresh = newSchema();
-        assertEquals(3, Migrations.run(fresh.jdbc(), fresh.tx()));
+        assertEquals(4, Migrations.run(fresh.jdbc(), fresh.tx()));
         assertEquals(structure(fresh), structure(db));
         assertEquals(indexes(fresh), indexes(db));
     }
@@ -147,11 +156,11 @@ class MigrationsTest {
             }
             int applied = 0;
             for (Future<Integer> run : runs) applied += run.get(60, TimeUnit.SECONDS);
-            assertEquals(3, applied, "three migrations, applied once between four instances");
+            assertEquals(4, applied, "four migrations, applied once between four instances");
         } finally {
             pool.shutdownNow();
         }
-        assertEquals(3, db.jdbc().queryForObject("SELECT COUNT(*) FROM schema_version", Integer.class));
+        assertEquals(4, db.jdbc().queryForObject("SELECT COUNT(*) FROM schema_version", Integer.class));
     }
 
     @Test

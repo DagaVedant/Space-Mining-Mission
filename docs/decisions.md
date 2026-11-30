@@ -18,7 +18,7 @@ Run a lightweight annual external pentest and an additional pentest after major 
 
 Why:
 
-- Account data and PvP records justify periodic third-party testing.
+- Account data justifies periodic third-party testing.
 - Annual cadence balances risk and budget.
 
 ## Item 67: Disaster recovery target (proposed, owner to confirm)

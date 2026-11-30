@@ -23,16 +23,15 @@ import {
   campaignOver,
   canBuyUpgrade,
   cargoTotal,
-  ensureDailyQuests,
   refuelCost,
   repairCost,
   upgradeCost,
+  newSave,
+  statsFor,
   type Cargo,
   type Contract,
-  type DailyQuest,
   type SaveData,
   type ShipStats,
-  utcDate,
   expeditionsUnlocked,
 } from './progress';
 import {
@@ -634,7 +633,6 @@ export interface MenuActions {
   playAi: () => void;
   expedition: () => void;
   newGame: () => void;
-  pvp: (ranked: boolean) => void;
   authenticate: (username: string, password: string, register: boolean, accepted: boolean) => Promise<{
     recoveryCode?: string;
     mustChangePassword: boolean;
@@ -648,7 +646,6 @@ export interface MenuActions {
   selectPilot: (pilot: PilotId) => void;
   selectSkin: (skin: ShipSkinId) => void;
   selectWeapon: (weapon: WeaponId) => void;
-  claimDaily: (id: string) => void;
   buyCompany: (id: CompanyUpgradeId) => void;
   /** redraws the menu from the current save and account */
   refresh: () => void;
@@ -657,10 +654,10 @@ export interface MenuActions {
   passwordChangeRequired: boolean;
 }
 
-type MenuView = 'home' | 'expedition' | 'company' | 'loadout' | 'contracts' | 'account' | 'how';
+type MenuView = 'home' | 'expedition' | 'company' | 'loadout' | 'account' | 'how';
 type AuthForm = 'signin' | 'register' | 'recover';
 
-// kept outside showMenu so a redraw (picking a pilot, claiming a contract) stays on the same page
+// kept outside showMenu so a redraw (picking a pilot) stays on the same page
 let menuView: MenuView = 'home';
 let authForm: AuthForm = 'signin';
 // so buying again does not mean finding the same button again
@@ -669,6 +666,51 @@ let lastBuy = '';
 const whole = (n: number): string => Math.floor(n).toLocaleString('en-US');
 const tally = (rows: [string, string][]): string =>
   `<dl class="tally">${rows.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>`;
+
+const PILOT_SPRITE_ROWS = [
+  '....OOOO....',
+  '...OHHHHO...',
+  '..OHHHHHHO..',
+  '..OHSSSSHO..',
+  '..OSSVVSSO..',
+  '..OSSSSSSO..',
+  '...OSSSO...',
+  '..OOTTTTOO..',
+  '.OOTTTTTTOO.',
+  '.OOTATATTOO.',
+  '..OOTTTTOO..',
+  '..OOOTTOOO..',
+  '....O..O....',
+  '...OO..OO...',
+  '...O....O...',
+  '...OO..OO...',
+];
+const PILOT_PALETTES: Record<PilotId, Record<string, string>> = {
+  prospector: { O: '#10151d', H: '#c97538', S: '#f0bc86', V: '#314b66', T: '#347c78', A: '#e9bd53' },
+  vanguard: { O: '#10151d', H: '#50545c', S: '#dca978', V: '#d6a542', T: '#65727d', A: '#bb493a' },
+  scout: { O: '#10151d', H: '#8c4fa8', S: '#e9b88c', V: '#58d6d3', T: '#4368a5', A: '#67d4be' },
+};
+
+function pilotPortrait(pilotId: PilotId): string {
+  const palette = PILOT_PALETTES[pilotId];
+  const pixels = PILOT_SPRITE_ROWS.flatMap((row, y) =>
+    [...row].flatMap((pixel, x) =>
+      pixel === '.'
+        ? []
+        : [`<rect x="${x + Math.floor((12 - row.length) / 2)}" y="${y}" width="1" height="1" fill="${palette[pixel]}"/>`],
+    ),
+  ).join('');
+  return `<svg class="pilot-portrait" viewBox="0 0 12 16" shape-rendering="crispEdges" aria-hidden="true">${pixels}</svg>`;
+}
+
+function pilotTraits(pilotId: PilotId): string {
+  const pilot = PILOTS.find((candidate) => candidate.id === pilotId) ?? PILOTS[0];
+  const traits: string[] = [];
+  if (pilot.hullBonus > 0) traits.push(`+${pilot.hullBonus} max hull`);
+  if (pilot.thrustBonus > 0) traits.push(`+${pilot.thrustBonus} acceleration · +${Math.round(pilot.thrustBonus * 0.1)} speed`);
+  if (pilot.saleBonus > 0) traits.push(`+${Math.round(pilot.saleBonus * 100)}% sale value`);
+  return traits.length ? traits.join(' · ') : 'Balanced specialist · no stat penalties';
+}
 
 function expeditionPage(save: SaveData): string {
   const { run, company } = save;
@@ -751,6 +793,15 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
       ${hint ? `<small class="field-hint" id="${hintId}">${hint}</small>` : ''}`;
   };
   const newPasswordHint = 'At least 15 characters. A short sentence works well. Common or leaked passwords are refused.';
+  const googleSignInOption = (form: 'signin' | 'register'): string => `<div class="google-signin-option">
+    <button class="google-signin" type="button" disabled aria-describedby="${form}-google-signin-note">
+      <span class="google-mark" aria-hidden="true">G</span>
+      <span>Continue with Google</span>
+      <span class="google-coming-soon">Coming soon</span>
+    </button>
+    <p class="google-signin-note" id="${form}-google-signin-note">Google sign-in isn't available yet. Use your username and password below.</p>
+  </div>
+  <div class="account-divider" aria-hidden="true"><span>or use your account</span></div>`;
   const forced = account !== null && actions.passwordChangeRequired;
   if (forced) menuView = 'account';
   const accountPanel = account
@@ -768,8 +819,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
           <button type="button" data-account="logout">Sign out</button>
           <button type="button" data-account="logout-all">Sign out everywhere</button>
         </div>
-        <div id="pvp-stats" class="pvp-stats" role="status">Loading PvP record...</div>
-        <button type="button" data-account="retry">Refresh PvP record</button>
         <form class="account-subform" id="recovery-code-form">
           <h3>New recovery code</h3>
           <p class="field-hint">Replaces your old code. You need it to reset a forgotten password.</p>
@@ -778,7 +827,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         </form>
         <form class="account-subform account-danger" id="delete-account-form">
           <h3>Delete account</h3>
-          <p class="field-hint">Permanently deletes your account, cloud save and PvP record, and removes the save kept in this browser. This cannot be undone.</p>
+          <p class="field-hint">Permanently deletes your account and cloud save, and removes the save kept in this browser. This cannot be undone.</p>
           ${passwordInput('delete', 'password', 'Password', 'current-password')}
           <label for="delete-confirm">Type DELETE to confirm</label>
           <input id="delete-confirm" name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
@@ -787,8 +836,10 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         ${forced ? `<div class="account-actions"><button type="button" data-account="logout">Sign out</button></div>` : ''}
         <p class="account-status" role="status"></p>
       </div>`
-    : `<form class="account-panel${authForm === 'signin' ? '' : ' hidden'}" id="signin-form">
-        <h3>Sign in</h3>
+    : `<form class="account-panel account-panel-auth${authForm === 'signin' ? '' : ' hidden'}" id="signin-form">
+        <h3>Welcome back</h3>
+        <p class="account-intro">Sign in to sync your cloud save across devices.</p>
+        ${googleSignInOption('signin')}
         <label for="signin-username">Username</label>
         <input id="signin-username" name="username" minlength="3" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" required>
         ${passwordInput('signin', 'password', 'Password', 'current-password')}
@@ -799,11 +850,13 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         </div>
         <p class="account-status" role="status"></p>
       </form>
-      <form class="account-panel${authForm === 'register' ? '' : ' hidden'}" id="register-form">
-        <h3>Create account</h3>
+      <form class="account-panel account-panel-auth${authForm === 'register' ? '' : ' hidden'}" id="register-form">
+        <h3>Create your account</h3>
+        <p class="account-intro">Save your progress online and pick up on another device.</p>
+        ${googleSignInOption('register')}
         <label for="register-username">Username</label>
         <input id="register-username" name="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autocapitalize="off" spellcheck="false" required aria-describedby="register-username-hint">
-        <small class="field-hint" id="register-username-hint">3 to 24 letters, digits or underscores. Other players see it.</small>
+        <small class="field-hint" id="register-username-hint">3 to 24 letters, digits or underscores.</small>
         ${passwordInput('register', 'password', 'Password', 'new-password', newPasswordHint)}
         <label class="check account-accept"><input name="accepted" type="checkbox" required aria-describedby="register-legal"> <span>I agree to the Terms of Service and Privacy Policy, and I am 13 or older.</span></label>
         <p class="menu-legal" id="register-legal">${legalLinks}</p>
@@ -811,7 +864,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         <div class="account-actions"><button type="button" data-auth-form="signin">I already have an account</button></div>
         <p class="account-status" role="status"></p>
       </form>
-      <form class="account-panel${authForm === 'recover' ? '' : ' hidden'}" id="recover-form">
+      <form class="account-panel account-panel-auth${authForm === 'recover' ? '' : ' hidden'}" id="recover-form">
         <h3>Reset password</h3>
         <p class="field-hint">Use the recovery code you saved when you created the account. There is no email reset.</p>
         <label for="recover-username">Username</label>
@@ -823,15 +876,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         <div class="account-actions"><button type="button" data-auth-form="signin">Back to sign in</button></div>
         <p class="account-status" role="status"></p>
       </form>`;
-  const quests = save ? ensureDailyQuests(save, utcDate()) : [];
-  const dailyPanel = save
-    ? `<div class="daily-panel">${quests.map((quest) => dailyQuestRow(quest, save)).join('')}</div>`
-    : '<p class="menu-note">Start a campaign to take on daily objectives.</p>';
-  const pilotOptions = save
-    ? PILOTS.filter((pilot) => save.unlockedPilots.includes(pilot.id))
-        .map((pilot) => `<option value="${escapeHtml(pilot.id)}" ${save.selectedPilot === pilot.id ? 'selected' : ''}>${escapeHtml(pilot.name)} - ${escapeHtml(pilot.description)}</option>`)
-        .join('')
-    : `<option value="prospector">Mara Venn - Balanced mining specialist.</option>`;
   const skinOptions = save
     ? SHIP_SKINS.filter((skin) => save.unlockedSkins.includes(skin.id))
         .map((skin) => `<option value="${escapeHtml(skin.id)}" ${save.selectedSkin === skin.id ? 'selected' : ''}>${escapeHtml(skin.name)}</option>`)
@@ -840,11 +884,56 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
   const weaponOptions = WEAPONS.map((weapon) =>
     `<option value="${escapeHtml(weapon.id)}" ${save?.selectedWeapon === weapon.id ? 'selected' : ''}>${escapeHtml(weapon.name)} - ${escapeHtml(weapon.description)}</option>`,
   ).join('');
+  const loadoutSave = save ?? newSave();
+  const pilot = PILOTS.find((candidate) => candidate.id === loadoutSave.selectedPilot) ?? PILOTS[0];
+  const stats = statsFor(loadoutSave.levels, pilot.id);
+  const statRows: { label: string; value: number; max: number; display: string; unit: string }[] = [
+    { label: 'Hull', value: stats.hullMax, max: 300, display: whole(stats.hullMax), unit: 'HP' },
+    { label: 'Blaster damage', value: stats.damage, max: 35, display: whole(stats.damage), unit: 'DMG' },
+    { label: 'Fire rate', value: 1000 / stats.fireDelay, max: 5, display: (1000 / stats.fireDelay).toFixed(1), unit: 'SHOTS/S' },
+    { label: 'Top speed', value: stats.maxSpeed, max: 550, display: whole(stats.maxSpeed), unit: 'SPD' },
+    { label: 'Acceleration', value: stats.accel, max: 1000, display: whole(stats.accel), unit: 'ACC' },
+    { label: 'Cargo', value: stats.cargoMax, max: 144, display: whole(stats.cargoMax), unit: 'ORE' },
+    { label: 'Fuel', value: stats.fuelMax, max: 300, display: whole(stats.fuelMax), unit: 'MAX' },
+    { label: 'Shields', value: stats.shieldMax, max: 100, display: whole(stats.shieldMax), unit: 'HP' },
+  ];
+  const statPanel = statRows
+    .map(({ label, value, max, display, unit }) => {
+      const percent = Math.max(0, Math.min(100, (value / max) * 100));
+      return `<div class="pilot-stat">
+        <div class="pilot-stat-heading"><span>${label}</span><span class="pilot-stat-value">${display}<small>${unit}</small></span></div>
+        <div class="pilot-stat-track" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(value)}" aria-valuemin="0" aria-valuemax="${max}">
+          <i style="width:${percent.toFixed(1)}%"></i>
+        </div>
+      </div>`;
+    })
+    .join('');
+  const pilotCards = PILOTS.map((candidate) => {
+    const unlocked = save?.unlockedPilots.includes(candidate.id) ?? false;
+    const selected = candidate.id === pilot.id;
+    const unlockAt = candidate.id === 'vanguard' ? 8000 : candidate.id === 'scout' ? 22000 : 0;
+    const status = !save
+      ? 'Campaign required'
+      : unlocked
+        ? pilotTraits(candidate.id)
+        : `LOCKED · ${whole(unlockAt)} lifetime credits`;
+    return `<button type="button" class="pilot-card" data-pilot="${candidate.id}" aria-pressed="${selected}" ${unlocked && save ? '' : 'disabled'}>
+      ${pilotPortrait(candidate.id)}
+      <span class="pilot-card-copy"><b>${escapeHtml(candidate.name)}</b><small>${escapeHtml(candidate.description)}</small><small class="pilot-card-status">${selected ? 'EQUIPPED · ' : ''}${escapeHtml(status)}</small></span>
+    </button>`;
+  }).join('');
   const loadout = `${save ? '' : '<p class="menu-note">Start a campaign to change your loadout.</p>'}
-    <div class="loadout">
-      <label>Pilot <select id="pilot-select">${pilotOptions}</select></label>
-      <label>Ship skin <select id="skin-select">${skinOptions}</select></label>
-      <label>Weapon <select id="weapon-select">${weaponOptions}</select></label>
+    <div class="loadout-screen">
+      <div class="pilot-roster" role="group" aria-label="Choose a pilot">${pilotCards}</div>
+      <section class="pilot-stats" aria-label="Pilot statistics">
+        <div class="pilot-stats-title"><b>COMBAT & FLIGHT</b><span>${escapeHtml(pilot.name.toUpperCase())} · CURRENT BUILD</span></div>
+        <div class="pilot-stat-grid">${statPanel}</div>
+        <p class="pilot-trait"><b>PILOT TRAIT</b> ${escapeHtml(pilotTraits(pilot.id))}</p>
+      </section>
+      <div class="loadout loadout-controls">
+        <label>Ship skin <select id="skin-select">${skinOptions}</select></label>
+        <label>Weapon <select id="weapon-select">${weaponOptions}</select></label>
+      </div>
     </div>`;
   const how = `<ul class="how">
     <li>Move with movement keys; aim with mouse/touch or the aim-left/aim-right bindings; fire with your fire key</li>
@@ -854,20 +943,18 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     <li><b>Q</b> pulse clears enemy shots and shoves rocks, then recharges</li>
     <li>Break rocks in quick succession to build a streak that drops extra ore</li>
     <li>Expeditions open after sector 2. Claims from them buy permanent Company upgrades</li>
-    <li>Daily contracts reward credits and help unlock pilots and ship skins</li>
-    <li>Play against AI offline, or sign in to join live PvP battles</li>
+    <li>Play the mining campaign against AI, offline or signed in to sync your save</li>
   </ul>`;
   o.innerHTML = `
     <div class="win menu-body">
       <div class="wb">
         <section data-view="home">
           <h1>ASTEROID BREAKER</h1>
-          ${save ? '' : '<p class="sub">Mine the belt. Build your ship. Take the fight online.</p>'}
+          ${save ? '' : '<p class="sub">Mine the belt. Build your ship. Explore the sectors.</p>'}
           <div class="menu-play"></div>
           ${info}
           ${save && !expeditions ? '<p class="save">Expeditions open after sector 2.</p>' : ''}
           ${away > 0 ? `<p class="save" role="status">Outposts earned ${whole(away)} Claims.</p>` : ''}
-          <div class="menu-online"></div>
           <p class="menu-status" role="status"></p>
           <nav class="menu-nav" aria-label="Menu"></nav>
           <p class="menu-legal">
@@ -879,7 +966,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         ${save && expeditions ? menuPage('expedition', 'Expedition', expeditionPage(save)) : ''}
         ${save && expeditions ? menuPage('company', 'Company', companyPage(save.company, away)) : ''}
         ${menuPage('loadout', 'Loadout', loadout)}
-        ${menuPage('contracts', 'Daily contracts', dailyPanel)}
         ${menuPage('account', 'Account', accountPanel)}
         ${menuPage('how', 'How to play', how)}
       </div>
@@ -930,33 +1016,9 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
       'expedition';
   }
 
-  if (account) {
-    const pvpMode = document.createElement('select');
-    pvpMode.className = 'pvp-mode';
-    pvpMode.setAttribute('aria-label', 'PvP matchmaking mode');
-    pvpMode.innerHTML = '<option value="casual">Casual</option><option value="ranked">Ranked season</option>';
-    const pvp = button('.menu-online', 'Casual PvP', () => {
-      if (actions.passwordChangeRequired) {
-        open('account');
-        setAccountStatus(o, 'Change your password before joining PvP.');
-        return;
-      }
-      actions.pvp(pvpMode.value === 'ranked');
-    });
-    pvp.disabled = actions.passwordChangeRequired;
-    pvpMode.addEventListener('change', () => {
-      pvp.textContent = pvpMode.value === 'ranked' ? 'Ranked PvP' : 'Casual PvP';
-    });
-    o.querySelector('.menu-online')?.appendChild(pvpMode);
-  } else {
-    button('.menu-online', 'Sign in to play online', () => open('account'));
-  }
-
-  const ready = o.querySelectorAll('[data-claim]:not(:disabled)').length;
   if (expeditions) link('Company', 'company');
   link('Loadout', 'loadout');
-  link(ready ? `Contracts (${ready} ready)` : 'Contracts', 'contracts');
-  link('Account', 'account');
+  link(account ? 'Account' : 'Sign in / Account', 'account');
   button('.menu-nav', 'Settings', () =>
     showSettings(() => {
       showMenu(save, account, actions, notice, away);
@@ -978,18 +1040,18 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     if (event.key === 'Escape' && menuView !== 'home') open('home');
   });
 
-  const pilot = o.querySelector('#pilot-select') as HTMLSelectElement;
-  pilot.disabled = !save;
-  pilot.addEventListener('change', () => actions.selectPilot(pilot.value as PilotId));
+  o.querySelectorAll<HTMLButtonElement>('[data-pilot]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const pilotId = button.dataset.pilot;
+      if (pilotId) actions.selectPilot(pilotId as PilotId);
+    });
+  });
   const skin = o.querySelector('#skin-select') as HTMLSelectElement;
   skin.disabled = !save;
   skin.addEventListener('change', () => actions.selectSkin(skin.value as ShipSkinId));
   const weapon = o.querySelector('#weapon-select') as HTMLSelectElement;
   weapon.disabled = !save;
   weapon.addEventListener('change', () => actions.selectWeapon(weapon.value as WeaponId));
-  o.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((button) => {
-    button.addEventListener('click', () => actions.claimDaily(button.dataset.claim ?? ''));
-  });
   o.querySelector('[data-expedition]')?.addEventListener('click', actions.expedition);
   o.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((node) => {
     node.addEventListener('click', () => {
@@ -1066,8 +1128,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
   o.querySelector<HTMLButtonElement>('[data-account="logout-all"]')?.addEventListener('click', (event) => {
     run((event.currentTarget as HTMLElement).parentElement as HTMLElement, actions.signOutEverywhere);
   });
-  o.querySelector('[data-account="retry"]')?.addEventListener('click', actions.refresh);
-
   const passwordForm = o.querySelector<HTMLFormElement>('#password-form');
   passwordForm?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1170,14 +1230,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
   focusView();
   const body = o.querySelector('.menu-body');
   if (body) body.scrollTop = scrolled;
-}
-
-function dailyQuestRow(quest: DailyQuest, save: SaveData): string {
-  const current = Math.min(quest.target, Math.floor(save.dailyProgress[quest.metric]));
-  const claimed = save.claimedDaily.includes(quest.id);
-  const ready = current >= quest.target && !claimed;
-  return `<div class="daily-quest"><span>${escapeHtml(quest.description)}</span><small>${current}/${quest.target} · ${money(quest.reward)}</small>
-    <button data-claim="${escapeHtml(quest.id)}" ${ready ? '' : 'disabled'}>${claimed ? 'CLAIMED' : 'CLAIM'}</button></div>`;
 }
 
 function setAccountStatus(rootElement: HTMLElement, error: unknown): void {

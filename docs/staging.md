@@ -18,7 +18,6 @@ Provide a safe place to validate backend and frontend changes together before pr
 ### GitHub repository variables
 
 - `VITE_API_URL`: staging backend HTTPS URL (for frontend build).
-- `VITE_WS_URL`: staging backend WSS URL.
 - `API_LIVE_URL`: staging live-check endpoint URL for post-deploy smoke test (example: `https://staging-api.example.com/api/live`).
 - `UPTIME_SITE_URL`: staging site URL if you want scheduled checks to target staging.
 - `UPTIME_API_LIVE_URL`: staging API live endpoint for scheduled checks.
@@ -41,7 +40,7 @@ Provide a safe place to validate backend and frontend changes together before pr
 1. Deploy backend staging change first.
 2. Deploy frontend staging change second.
 3. Run smoke checks against staging URLs (`scripts/smoke.mjs`).
-4. Run manual sanity checks for login, save sync, and PvP queue path.
+4. Run manual sanity checks for account creation, sign-in, and save sync.
 
 ## Owner Actions Needed
 

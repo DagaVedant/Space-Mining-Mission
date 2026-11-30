@@ -15,7 +15,7 @@ This method is simple and matches current platform capabilities. It also require
 
 - Smoke test failure after deploy.
 - Elevated 5xx rates or failed `/api/live`.
-- Login/save/PvP regressions reported by users.
+- Login or cloud-save regressions reported by users.
 
 ## Frontend Rollback (GitHub Pages)
 
@@ -41,15 +41,12 @@ General rules:
 
 Rollback options:
 
-There are no down migrations in this project (`Migrations.java` only moves forward). The three migrations so far only add tables, columns and indexes, so redeploying an older backend of this version line against the newer schema works: it ignores what it does not know.
+There are no down migrations in this project (`Migrations.java` only moves forward). Migration 4 drops legacy PvP tables; an older backend that still requires them is not compatible with the upgraded database. Restore a backup from before migration 4 before rolling back to such a build.
 
 1. **Redeploy the previous backend** (Render deploy history). Two things an older build does not do: it does not enforce `users.must_change_password`, and a build from before Argon2id cannot verify the Argon2id hashes written when accounts signed in after the upgrade (those players would have to use their recovery code). Check which builds understand `$argon2id$` before rolling back past that point.
 2. **If the schema or data is damaged:** restore the latest good backup to a clean database (`docs/backups.md`; no scheduled backup exists yet) and redeploy a known-good backend against it.
 
-After any DB rollback:
-
-- Validate account login and cloud save read/write.
-- Validate PvP rating and match history queries.
+After any DB rollback, validate account login and cloud-save read/write.
 
 ## Communication During Rollback
 

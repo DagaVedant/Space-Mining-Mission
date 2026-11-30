@@ -16,7 +16,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
@@ -404,24 +403,13 @@ class AccountTest {
         assertTrue(login.json().get("mustChangePassword").asBoolean());
         String token = login.json().get("token").asText();
 
-        for (String path : List.of("/api/me", "/api/save", "/api/pvp/stats", "/api/pvp/leaderboard")) {
+        for (String path : List.of("/api/me", "/api/save")) {
             Reply blocked = call("GET", path, token, null);
             assertEquals(403, blocked.status(), path);
             assertEquals("password_change_required", blocked.code(), path);
         }
         assertEquals(403, call("POST", "/api/auth/recovery-code", token, Map.of("password", PASSWORD)).status());
         assertEquals(403, call("DELETE", "/api/account", token, Map.of("password", PASSWORD)).status());
-
-        // the WebSocket answers the same way
-        ServerTest.Socket socket = ServerTest.Socket.connect(port);
-        try {
-            socket.send(Map.of("type", "authenticate", "token", token));
-            JsonNode error = socket.await("error");
-            assertEquals("password_change_required", error.get("code").asText());
-            assertEquals(4003, socket.closeCode.get(10, TimeUnit.SECONDS));
-        } finally {
-            socket.close(1000, "done");
-        }
 
         // changing the password is allowed, and ends the restriction
         Reply changed = call("POST", "/api/auth/password", token, Map.of("currentPassword", PASSWORD, "newPassword", "a-brand-new-password"));
@@ -439,24 +427,16 @@ class AccountTest {
     // item 36: DELETE /api/account
 
     @Test
-    void deletingAnAccountRemovesEveryRowOfTheUserAndKeepsTheOpponentsOwnData() throws Exception {
+    void deletingAnAccountRemovesItsSessionsAndCloudSave() throws Exception {
         String suffix = suffix();
         Reply deleted = register("gone_" + suffix, PASSWORD);
-        Reply kept = register("stays_" + suffix, PASSWORD);
         String goneId = deleted.json().get("user").get("id").asText();
-        String keptId = kept.json().get("user").get("id").asText();
         String goneToken = deleted.json().get("token").asText();
 
         Map<String, Object> save = Map.of("v", 4, "money", 1, "lifetime", 1, "sector", 0, "sectorEarned", 0,
             "levels", Map.of(), "won", false, "discoveries", List.of());
         assertEquals(200, call("PUT", "/api/save", goneToken, Map.of("save", save, "revision", 0)).status());
-        store.recordMatch(Crypto.randomHex(12), true, goneId, keptId, 5);
-        store.recordMatch(Crypto.randomHex(12), false, keptId, goneId, 5);
         store.createSession(new Store.User(goneId, "gone_" + suffix));
-        assertEquals(2, count("matches", "winner_id", goneId) + count("matches", "loser_id", goneId));
-
-        ServerTest.Socket socket = ServerTest.Socket.connect(port);
-        socket.authenticate(goneToken);
 
         assertEquals(401, call("DELETE", "/api/account", null, Map.of("password", PASSWORD)).status());
         Reply wrong = call("DELETE", "/api/account", goneToken, Map.of("password", "not-the-password-1"));
@@ -465,97 +445,19 @@ class AccountTest {
         assertEquals(1, count("users", "id", goneId), "a wrong password deletes nothing");
         assertEquals(403, call("DELETE", "/api/account", goneToken, null).status());
 
-        try {
-            assertEquals(204, call("DELETE", "/api/account", goneToken, Map.of("password", PASSWORD)).status());
-            assertEquals(4004, socket.closeCode.get(10, TimeUnit.SECONDS));
-        } finally {
-            socket.close(1000, "done");
-        }
+        assertEquals(204, call("DELETE", "/api/account", goneToken, Map.of("password", PASSWORD)).status());
 
-        for (String table : List.of("users", "sessions", "saves", "player_stats", "pvp_ratings")) {
+        for (String table : List.of("users", "sessions", "saves")) {
             String column = table.equals("users") ? "id" : "user_id";
             assertEquals(0, count(table, column, goneId), table);
         }
-        assertEquals(0, count("matches", "winner_id", goneId));
-        assertEquals(0, count("matches", "loser_id", goneId));
         assertEquals(401, call("GET", "/api/me", goneToken, null).status());
         assertEquals(401, login("gone_" + suffix, PASSWORD).status());
         // the username can be registered again by anyone
         assertEquals(200, register("gone_" + suffix, PASSWORD).status());
-
-        // the opponent still has their account, rating and win and loss counters; only the shared match rows are gone
-        assertEquals(1, count("users", "id", keptId));
-        assertEquals(1, count("pvp_ratings", "user_id", keptId));
-        assertEquals(1, store.stats(keptId).wins());
-        assertEquals(1, store.stats(keptId).losses());
-        assertEquals(200, call("GET", "/api/pvp/stats", kept.json().get("token").asText(), null).status());
     }
 
-    /** A match insert on its own connection, not committed yet: what Store.recordMatch does just before it commits. */
-    private void insertOpenMatch(Connection open, String winnerId, String loserId) throws Exception {
-        try (PreparedStatement insert = open.prepareStatement(
-            "INSERT INTO matches (id, winner_id, loser_id, duration_seconds, created_at, ranked, winner_rating_delta, loser_rating_delta) VALUES (?, ?, ?, 5, ?, 0, 0, 0)")) {
-            insert.setString(1, Crypto.randomHex(12));
-            insert.setString(2, winnerId);
-            insert.setString(3, loserId);
-            insert.setLong(4, System.currentTimeMillis());
-            insert.executeUpdate();
-        }
-    }
-
-    /** Returns once some session is waiting for a lock. */
-    private void awaitLockWait() throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (jdbc.queryForObject("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()", Integer.class) == 0) {
-            assertTrue(System.nanoTime() < deadline, "the delete never started waiting for the match");
-            Thread.sleep(25);
-        }
-    }
-
-    @Test
-    void deletingAnAccountWaitsForAMatchBeingRecordedInsteadOfFailingOnTheForeignKey() throws Exception {
-        String suffix = suffix();
-        String goneId = register("race_" + suffix, PASSWORD).json().get("user").get("id").asText();
-        String keptId = register("racekept_" + suffix, PASSWORD).json().get("user").get("id").asText();
-        try (Connection open = dataSource.getConnection()) {
-            open.setAutoCommit(false);
-            // a forfeit that is being recorded: its row exists but is not committed, so the delete cannot see it
-            insertOpenMatch(open, keptId, goneId);
-            CompletableFuture<Void> delete = CompletableFuture.runAsync(() -> store.deleteAccount(goneId));
-            awaitLockWait();
-            assertFalse(delete.isDone(), "the delete has to wait for the match");
-            open.commit();
-            delete.get(10, TimeUnit.SECONDS);
-        }
-        assertEquals(0, count("users", "id", goneId));
-        assertEquals(0, count("matches", "loser_id", goneId), "the match that committed meanwhile is deleted with the others");
-        assertEquals(1, count("users", "id", keptId));
-    }
-
-    @Test
-    void deletingAnAccountDoesNotDeadlockWithARankedMatchBeingRecorded() throws Exception {
-        String suffix = suffix();
-        String goneId = register("lock_" + suffix, PASSWORD).json().get("user").get("id").asText();
-        String keptId = register("lockkept_" + suffix, PASSWORD).json().get("user").get("id").asText();
-        store.rating(goneId);
-        try (Connection open = dataSource.getConnection()) {
-            open.setAutoCommit(false);
-            // what recordMatch does for a ranked match: the rating row first, then the matches row
-            try (PreparedStatement lock = open.prepareStatement("SELECT user_id FROM pvp_ratings WHERE user_id = ? FOR UPDATE")) {
-                lock.setString(1, goneId);
-                lock.executeQuery().close();
-            }
-            CompletableFuture<Void> delete = CompletableFuture.runAsync(() -> store.deleteAccount(goneId));
-            awaitLockWait();
-            insertOpenMatch(open, keptId, goneId);
-            open.commit();
-            delete.get(10, TimeUnit.SECONDS);
-        }
-        assertEquals(0, count("users", "id", goneId));
-        assertEquals(0, count("matches", "loser_id", goneId));
-    }
-
-    // item 9, 14: headers, CORS and WebSocket origins
+    // item 9, 14: headers and CORS
 
     @Test
     void securityHeadersCorsAndTheServerBanner() throws Exception {
@@ -574,25 +476,6 @@ class AccountTest {
         String methods = preflight.headers().firstValue("access-control-allow-methods").orElse("");
         assertTrue(List.of(methods.split(", ")).contains("DELETE"), methods);
         assertEquals("http://localhost:5173", preflight.headers().firstValue("access-control-allow-origin").orElse(null));
-    }
-
-    @Test
-    void theWebSocketOnlyAcceptsAllowedOrigins() throws Exception {
-        // a browser page on another site is refused at the handshake
-        ExecutionException refused = assertThrows(ExecutionException.class, () -> ServerTest.Socket.connect(port, "https://evil.example"));
-        assertEquals(403, ((java.net.http.WebSocketHandshakeException) refused.getCause()).getResponse().statusCode());
-        // the configured frontend and local development (any port on localhost) work, and so does a client with no Origin
-        for (String origin : new String[] {"http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"}) {
-            ServerTest.Socket socket = ServerTest.Socket.connect(port, origin);
-            socket.close(1000, "done");
-        }
-        ServerTest.Socket plain = ServerTest.Socket.connect(port);
-        plain.close(1000, "done");
-        // look-alikes are not local development
-        for (String origin : new String[] {"http://localhost.evil.example", "http://evil.example:5173", "https://localhost:5173"}) {
-            ExecutionException lookAlike = assertThrows(ExecutionException.class, () -> ServerTest.Socket.connect(port, origin), origin);
-            assertEquals(403, ((java.net.http.WebSocketHandshakeException) lookAlike.getCause()).getResponse().statusCode(), origin);
-        }
     }
 
     // item 76, 77, 78, 80
@@ -671,47 +554,6 @@ class AccountTest {
             release(held);
         }
         assertEquals(200, pending.get(15, TimeUnit.SECONDS).status());
-    }
-
-    @Test
-    void aSocketThatAuthenticatesWhileTheDatabaseIsDownGetsATryAgainErrorAndAClose() throws Exception {
-        String token = register("wsdown_" + suffix(), PASSWORD).json().get("token").asText();
-        ServerTest.Socket socket = ServerTest.Socket.connect(port);
-        List<Connection> held = holdAllConnections();
-        try {
-            long started = System.nanoTime();
-            socket.send(Map.of("type", "authenticate", "token", token));
-            JsonNode error = socket.await("error", 30_000);
-            long millis = (System.nanoTime() - started) / 1_000_000;
-            assertEquals("db_unavailable", error.get("code").asText());
-            assertTrue(error.get("message").asText().contains("Try again"), error.toString());
-            // 1013 "try again later"; not the 5 s authentication timeout (4001) and not silence
-            assertEquals(1013, socket.closeCode.get(10, TimeUnit.SECONDS));
-            assertTrue(millis > 5000, "the answer came after the old authentication timeout: " + millis + " ms");
-            System.out.println("socket authentication with the database down -> db_unavailable and close 1013 after " + millis + " ms");
-        } finally {
-            release(held);
-            socket.close(1000, "done");
-        }
-    }
-
-    @Test
-    void aSocketWhoseAuthenticationWaitsForASlowWakeIsNotClosedByTheFiveSecondTimer() throws Exception {
-        String token = register("wswake_" + suffix(), PASSWORD).json().get("token").asText();
-        ServerTest.Socket socket = ServerTest.Socket.connect(port);
-        List<Connection> held = holdAllConnections();
-        try {
-            socket.send(Map.of("type", "authenticate", "token", token));
-            Thread.sleep(6500);
-            assertFalse(socket.closeCode.isDone(), "the 5 s timer must not close a socket that is being authenticated");
-        } finally {
-            release(held);
-        }
-        try {
-            assertEquals("wswake_", socket.await("authenticated", 15_000).get("username").asText().substring(0, 7));
-        } finally {
-            socket.close(1000, "done");
-        }
     }
 
     // a NUL (Postgres refuses it in text) or another control character cannot be part of any username
@@ -871,7 +713,7 @@ class AccountTest {
         assertEquals(100.0, summary.p99Millis(), 0.001);
         assertEquals(250.0, summary.maxMillis(), 0.001);
         assertEquals(0, metrics.drain().requests(), "draining starts a new interval");
-        assertEquals("summary window=60s requests=101 ok=90 4xx=10 5xx=1 errors=2 p99_ms=100.0 max_ms=250.0 sockets=0", Metrics.format(summary, 60));
+        assertEquals("summary window=60s requests=101 ok=90 4xx=10 5xx=1 errors=2 p99_ms=100.0 max_ms=250.0", Metrics.format(summary, 60));
     }
 
     @Test
@@ -884,7 +726,7 @@ class AccountTest {
             for (int i = 0; i < 3; i++) call("GET", "/api/live", null, null);
             long deadline = System.currentTimeMillis() + 8000;
             boolean seen = false;
-            Pattern format = Pattern.compile("summary window=1s requests=\\d+ ok=\\d+ 4xx=\\d+ 5xx=\\d+ errors=\\d+ p99_ms=\\d+\\.\\d max_ms=\\d+\\.\\d sockets=\\d+");
+            Pattern format = Pattern.compile("summary window=1s requests=\\d+ ok=\\d+ 4xx=\\d+ 5xx=\\d+ errors=\\d+ p99_ms=\\d+\\.\\d max_ms=\\d+\\.\\d");
             while (!seen && System.currentTimeMillis() < deadline) {
                 Thread.sleep(200);
                 for (ILoggingEvent event : List.copyOf(lines.list)) {

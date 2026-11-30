@@ -34,7 +34,6 @@ Using separate subdomains keeps static and API traffic isolated.
 - Set `ALLOWED_ORIGINS` in Render to include the frontend custom domain.
 - Update GitHub Actions variables:
   - `VITE_API_URL` to `https://api.example.com`
-  - `VITE_WS_URL` to `wss://api.example.com/ws`
   - `API_LIVE_URL` to `https://api.example.com/api/live`
   - `UPTIME_SITE_URL` to `https://play.example.com`
   - `UPTIME_API_LIVE_URL` to `https://api.example.com/api/live`
@@ -42,5 +41,5 @@ Using separate subdomains keeps static and API traffic isolated.
 ## 6) Validate
 
 - Run CI deploy and smoke test.
-- Confirm browser load, login, cloud save, and PvP connect.
+- Confirm browser load, login, and cloud-save sync.
 - Confirm uptime workflow passes with new domains.

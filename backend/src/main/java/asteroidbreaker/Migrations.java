@@ -75,16 +75,20 @@ final class Migrations {
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash TEXT")),
         // leaderboard: WHERE season_key = ? ORDER BY season_rating DESC, updated_at ASC LIMIT 20
-        // sessions.user_id and matches.*_id: revoking sessions, deleting an account and the foreign key checks
+        // indexes for lookups and legacy match history
         new Migration(3, "indexes", List.of(
             "CREATE INDEX IF NOT EXISTS pvp_ratings_leaderboard ON pvp_ratings (season_key, season_rating DESC, updated_at ASC)",
             "CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions (user_id)",
             "CREATE INDEX IF NOT EXISTS matches_winner_id ON matches (winner_id)",
-            "CREATE INDEX IF NOT EXISTS matches_loser_id ON matches (loser_id)")));
+            "CREATE INDEX IF NOT EXISTS matches_loser_id ON matches (loser_id)")),
+        new Migration(4, "remove PvP data", List.of(
+            "DROP TABLE IF EXISTS matches",
+            "DROP TABLE IF EXISTS pvp_ratings",
+            "DROP TABLE IF EXISTS player_stats")));
 
     static {
         for (int i = 0; i < ALL.size(); i++) {
-            if (ALL.get(i).version() != i + 1) throw new IllegalStateException("Migrations must be numbered 1, 2, 3 in order.");
+            if (ALL.get(i).version() != i + 1) throw new IllegalStateException("Migrations must be numbered in order.");
         }
     }
 

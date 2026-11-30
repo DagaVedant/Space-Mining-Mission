@@ -8,7 +8,6 @@ import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.IntSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,12 +19,11 @@ class Metrics {
     /** Latencies kept per interval; past this a random sample is kept, which is enough for a p99. */
     private static final int MAX_SAMPLES = 10_000;
 
-    record Summary(long requests, long ok, long clientErrors, long serverErrors, long errors, double p99Millis, double maxMillis, int sockets) {}
+    record Summary(long requests, long ok, long clientErrors, long serverErrors, long errors, double p99Millis, double maxMillis) {}
 
     private final long intervalSeconds;
     private final Random random = new Random();
     private ScheduledExecutorService timer;
-    private volatile IntSupplier sockets = () -> 0;
 
     // guarded by this
     private long requests;
@@ -39,10 +37,6 @@ class Metrics {
 
     Metrics(Settings settings) {
         this.intervalSeconds = settings.summarySeconds();
-    }
-
-    void watchSockets(IntSupplier open) {
-        this.sockets = open;
     }
 
     synchronized void request(int status, long nanos) {
@@ -71,7 +65,7 @@ class Metrics {
         long[] sorted = Arrays.copyOf(samples, sampleCount);
         Arrays.sort(sorted);
         double p99 = sorted.length == 0 ? 0 : sorted[(sorted.length * 99 + 99) / 100 - 1] / 1e6;
-        Summary summary = new Summary(requests, ok, clientErrors, serverErrors, errors, p99, maxNanos / 1e6, sockets.getAsInt());
+        Summary summary = new Summary(requests, ok, clientErrors, serverErrors, errors, p99, maxNanos / 1e6);
         requests = 0;
         ok = 0;
         clientErrors = 0;
@@ -83,8 +77,8 @@ class Metrics {
     }
 
     static String format(Summary s, long seconds) {
-        return String.format(Locale.ROOT, "summary window=%ds requests=%d ok=%d 4xx=%d 5xx=%d errors=%d p99_ms=%.1f max_ms=%.1f sockets=%d",
-            seconds, s.requests(), s.ok(), s.clientErrors(), s.serverErrors(), s.errors(), s.p99Millis(), s.maxMillis(), s.sockets());
+        return String.format(Locale.ROOT, "summary window=%ds requests=%d ok=%d 4xx=%d 5xx=%d errors=%d p99_ms=%.1f max_ms=%.1f",
+            seconds, s.requests(), s.ok(), s.clientErrors(), s.serverErrors(), s.errors(), s.p99Millis(), s.maxMillis());
     }
 
     @PostConstruct

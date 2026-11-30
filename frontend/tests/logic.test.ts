@@ -11,12 +11,9 @@ import {
   campaignObjectiveComplete,
   campaignRequirementsMet,
   canBuyUpgrade,
-  claimDailyQuest,
   cargoTotal,
   clearSave,
-  dailyQuestsFor,
   emptyCargo,
-  ensureDailyQuests,
   loadSave,
   makeContract,
   newSave,
@@ -27,7 +24,6 @@ import {
   recordDiscovery,
   sectorGoalReached,
   statsFor,
-  utcDate,
   upgradeCost,
 } from '../src/progress';
 import { mulberry32, pickWeighted } from '../src/rng';
@@ -101,29 +97,6 @@ describe('upgrades', () => {
   });
 });
 
-describe('daily quests', () => {
-  it('rotates deterministically and resets progress at UTC day boundaries', () => {
-    const first = dailyQuestsFor('2026-11-25');
-    expect(dailyQuestsFor('2026-11-25')).toEqual(first);
-    expect(dailyQuestsFor('2026-11-26')).not.toEqual(first);
-    const save = newSave();
-    save.dailyQuestDate = '2026-11-24';
-    save.dailyProgress.ore = 9;
-    expect(ensureDailyQuests(save, '2026-11-25')).toEqual(first);
-    expect(save.dailyProgress).toEqual({ ore: 0, pirates: 0, credits: 0 });
-    expect(save.claimedDaily).toEqual([]);
-  });
-  it('awards a completed daily quest once', () => {
-    const save = newSave();
-    const quest = dailyQuestsFor(utcDate())[0];
-    save.dailyProgress[quest.metric] = quest.target;
-    const cash = save.money;
-    expect(claimDailyQuest(save, quest.id)).toBe(true);
-    expect(save.money).toBe(cash + quest.reward);
-    expect(claimDailyQuest(save, quest.id)).toBe(false);
-  });
-});
-
 describe('contracts', () => {
   it('fulfils, expires and keeps pending', () => {
     const rng = mulberry32(1);
@@ -185,6 +158,17 @@ describe('campaign', () => {
     expect(save?.selectedWeapon).toBe('lance');
     expect(save?.v).toBe(5);
     expect(save?.discoveries).toEqual([]);
+  });
+  it('ignores legacy daily quest save fields', () => {
+    const save = normalizeSave({
+      v: 5,
+      dailyQuestDate: '2026-11-25',
+      dailyProgress: { ore: 20, pirates: 3, credits: 1500 },
+      claimedDaily: ['2026-11-25-ore-20'],
+    });
+    expect(save).not.toHaveProperty('dailyQuestDate');
+    expect(save).not.toHaveProperty('dailyProgress');
+    expect(save).not.toHaveProperty('claimedDaily');
   });
   it('records each known discovery once and unlocks Voidglass at the collection milestone', () => {
     const save = newSave();

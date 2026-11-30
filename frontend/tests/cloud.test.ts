@@ -2,12 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   REQUEST_TIMEOUT_MS,
   SESSION_EXPIRED,
-  accountToken,
   authenticate,
   changePassword,
   currentAccount,
   deleteAccount,
-  fetchPvpStats,
   passwordChangeRequired,
   recoverAccount,
   restoreCloudSave,
@@ -182,13 +180,13 @@ describe('cloud saves', () => {
     expect(passwordChangeRequired()).toBe(true);
     await changePassword('old-password', 'a brand new long passphrase');
     expect(passwordChangeRequired()).toBe(false);
-    expect(accountToken()).toBe('fresh-token');
+    expect(JSON.parse(localStore.get('rockbreaker-account-v1') ?? '{}').token).toBe('fresh-token');
   });
 
   it('marks the account when any route answers password_change_required', async () => {
     signInAs();
     vi.stubGlobal('fetch', async () => jsonResponse(403, { error: 'Change your password first.', code: 'password_change_required' }));
-    await expect(fetchPvpStats()).rejects.toThrow('Change your password first.');
+    await expect(changePassword('current-password', 'a brand new long passphrase')).rejects.toThrow('Change your password first.');
     expect(passwordChangeRequired()).toBe(true);
     expect(currentAccount()?.username).toBe('pilot_nine');
   });
@@ -216,7 +214,7 @@ describe('cloud saves', () => {
   it('clears an expired session with a clear message', async () => {
     signInAs();
     vi.stubGlobal('fetch', async () => jsonResponse(401, { error: 'Sign in to use this feature.' }));
-    await expect(fetchPvpStats()).rejects.toThrow(SESSION_EXPIRED);
+    await expect(restoreCloudSave(newSave())).rejects.toThrow(SESSION_EXPIRED);
     expect(currentAccount()).toBeNull();
   });
 
@@ -227,11 +225,11 @@ describe('cloud saves', () => {
     vi.stubGlobal('fetch', async () => {
       calls += 1;
       if (calls < 3) return jsonResponse(503, { error: 'temporarily unavailable' });
-      return jsonResponse(200, { wins: 1, losses: 2, rating: 1001, seasonRating: 998, season: 'S1' });
+      return jsonResponse(200, { save: newSave(), revision: 1, updatedAt: Date.now() });
     });
-    const pending = fetchPvpStats();
+    const pending = restoreCloudSave(newSave());
     await vi.runAllTimersAsync();
-    await expect(pending).resolves.toMatchObject({ wins: 1 });
+    await expect(pending).resolves.toMatchObject({ v: 5 });
     expect(calls).toBe(3);
     vi.useRealTimers();
   });
@@ -268,7 +266,7 @@ describe('cloud saves', () => {
       'fetch',
       async () => new Response('<!doctype html><html><body>login portal</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
     );
-    await expect(fetchPvpStats()).rejects.toThrow(/web page instead of game data/);
+    await expect(restoreCloudSave(newSave())).rejects.toThrow(/web page instead of game data/);
   });
 
   it('reports a network failure in plain words', async () => {
@@ -277,7 +275,7 @@ describe('cloud saves', () => {
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('Failed to fetch');
     });
-    const pending = expect(fetchPvpStats()).rejects.toThrow('Could not reach the game server');
+    const pending = expect(restoreCloudSave(newSave())).rejects.toThrow('Could not reach the game server');
     await vi.runAllTimersAsync();
     await pending;
     vi.useRealTimers();
@@ -292,7 +290,7 @@ describe('cloud saves', () => {
     const result = await recoverAccount('pilot_six', 'OLD-CODE', 'a fresh long passphrase');
     expect(body).toEqual({ username: 'pilot_six', recoveryCode: 'OLD-CODE', newPassword: 'a fresh long passphrase' });
     expect(result.recoveryCode).toBe('NEW-CODE-1234');
-    expect(accountToken()).toBe('reset-token');
+    expect(JSON.parse(localStore.get('rockbreaker-account-v1') ?? '{}').token).toBe('reset-token');
   });
 
   it('deletes the account and forgets it locally', async () => {

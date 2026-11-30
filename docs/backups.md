@@ -35,6 +35,7 @@ node scripts/restore-postgres.mjs --database-url "$RESTORE_TEST_URL" --input ./p
 ## Restore drill record
 
 Done once, locally, on 2026-11-27. This is what was run, not a statement about production.
+This historical drill used the pre-removal schema; migration 4 now drops its PvP-only tables.
 
 - Source: Postgres 16 (`postgres:16-alpine`) in a container, the application's own schema (3 migrations) after a real
   backend had created it, plus 200 generated users, 300 sessions, 100 saves (with non-ASCII text and an escaped
