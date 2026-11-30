@@ -38,7 +38,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 
 /** Runs against a real server on a random port; the database comes from DATABASE_URL. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"ALLOWED_ORIGINS=http://localhost:5173", "BREACH_CHECK=off", "AUTH_LIMIT_PER_MINUTE=1000", "LOG_SUMMARY_SECONDS=1"})
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"ALLOWED_ORIGINS=http://localhost:5173", "BREACH_CHECK=off", "AUTH_LIMIT_PER_MINUTE=1000", "LOG_SUMMARY_SECONDS=1",
+    // its own application context: AccountTest has otherwise the same settings and would share the hourly recovery limit
+    "test.context=server"})
 class ServerTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
