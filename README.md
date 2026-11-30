@@ -21,7 +21,7 @@ Play: https://dagavedant.github.io/Space-Mining-Mission/
 - Later sectors and deeper expeditions add shielded gunships (flank them), mine layers, scavengers that race you to loose ore, and elite pirates.
 - Esc pauses, M mutes. The settings menu supports key rebinding, aim sensitivity, volume, screen shake, reduced motion, HUD scaling and an optional launch tutorial. Settings and AI progress save locally; campaign progress syncs to your account when signed in.
 - Touch controls support movement, aiming/firing and boosting on mobile layouts. Landscape orientation is recommended.
-- Pirates and the Dreadnought show visual attack warnings; sector debriefs recap mining, combat, damage and hazard alerts.
+- A small round map in the bottom-right corner marks gravity wells, planets, pirates, salvage sites and the warp gate. Pirates and the Dreadnought show visual attack warnings; sector debriefs recap mining, combat, damage and hazard alerts.
 - Find two fixed salvage sites in every sector. Recover wrecks, caches and relics for one-time credits; six discoveries unlock the Voidglass skin. Open the Log button on the contracts panel to review your collection. Sites are optional and never block sector progression.
 - PvP requires an account and an available backend service. Choose casual or seasonal ranked matchmaking, see live connection quality, review your rating and the top three pilots, and rematch after each match.
 
@@ -62,18 +62,18 @@ docker compose up --build
 
 The database is Postgres on [Neon](https://neon.com), created through the Vercel Marketplace (resource `asteroid-breaker-db`). Use its unpooled connection string. The free plan limits monthly compute hours.
 
-On Render's free plan a service sleeps after 15 idle minutes, and the next request waits for a start. To avoid that, the server requests its own public `/api/live` every 2 minutes (`KeepAwake.java`; `KEEP_AWAKE=off` disables it). This uses about 744 of the 750 free instance hours a workspace gets each month, so do not run a second free web service beside it. It still has to start after a deploy or a restart by Render. In a local test with the container limited to 0.1 CPU and 512 MB (what that plan gives) the server took between 105 and 130 seconds to start answering, mostly JVM and Spring start-up; the 90 s client timeout and the retries in the smoke test are sized with that in mind, but a wake can still take longer than a visitor waits. Sign-in costs about 0.8 s at that size (see `docs/capacity.md`).
+On Render's free plan a service sleeps after 15 idle minutes, and the next request waits for a start. To avoid that, the server requests its own public `/api/live` every 2 minutes (`KeepAwake.java`; `KEEP_AWAKE=off` disables it). This uses about 744 of the 750 free instance hours a workspace gets each month, so do not run a second free web service beside it. It still has to start after a deploy or a restart by Render. In a local test with the container limited to 0.1 CPU and 512 MB (what that plan gives) the server took between 105 and 130 seconds to start answering, mostly JVM and Spring start-up; the smoke test is sized with that in mind (it polls `/api/live` every 5 s for up to 5 minutes, and treats 502, 503, 504 and connection errors as "still starting"; a 404 or a wrong 200 answer fails at once), but a wake can still take longer than a visitor waits. `render.yaml` sets `autoDeployTrigger: checksPass`, so Render deploys a push only after its CI checks pass. Sign-in costs about 0.8 s at that size (see `docs/capacity.md`).
 
 It can also run on any persistent host with `docker compose -f backend/compose.yaml up --build`.
 
-To connect the GitHub Pages frontend, set the repository Actions variables `VITE_API_URL` and `VITE_WS_URL` to the backend HTTPS and WSS base URLs. The Pages workflow injects these at build time; without them, AI play remains available and online features report that the backend is unavailable.
+To connect the GitHub Pages frontend, set the repository Actions variables `VITE_API_URL` and `VITE_WS_URL` to the backend HTTPS and WSS base URLs. The Pages workflow injects these at build time; without them, AI play remains available and online features report that the backend is unavailable. GitHub Pages cannot send security headers such as `frame-ancestors`, so the page guards itself instead: inside a frame (`window.top !== window.self`) it does not start the game or read the saved session, and shows a link that opens the game in its own tab (`frontend/src/frame.ts`).
 
 ## CI/CD and Operations
 
 `main` and pull requests to `main` run CI in `.github/workflows/pages.yml`:
 
 - Frontend lint, tests, and production build.
-- Backend Maven build and tests with a Postgres service container, then the built jar is started and `scripts/e2e.mjs` runs against it (register, save, ranked match, recovery, delete).
+- Backend Maven build and tests with a Postgres service container, a `docker build` of `backend/Dockerfile` (the image Render builds), the tests of `scripts/smoke.mjs` (`node --test scripts/smoke.test.mjs`), then the built jar is started and `scripts/e2e.mjs` runs against it (register, save, ranked match, recovery, delete).
 - Secret scanning via gitleaks.
 - Dependency audit step (`dependency-review-action` on PRs, `npm audit` on pushes).
 
@@ -84,7 +84,7 @@ The scans (gitleaks, dependency audit) show a red check when they find something
 
 Scheduled uptime checks run every 6 hours in `.github/workflows/uptime.yml`. They use the same script; the site address defaults to this repository's Pages address and the API address to the variables above, so a repository with none of the optional variables set still passes (the API part is reported as not checked).
 
-Local tools in `scripts/`: `e2e.mjs` (end-to-end test of a running backend), `load.mjs` (load test), `smoke.mjs`, `backup-postgres.mjs` and `restore-postgres.mjs`. `e2e.mjs` and `load.mjs` create accounts and refuse any address that is not this machine. Start the server for them with `BREACH_CHECK=off` and `AUTH_LIMIT_PER_MINUTE=200` (for `load.mjs` use `100000`).
+Local tools in `scripts/`: `e2e.mjs` (end-to-end test of a running backend), `load.mjs` (load test), `smoke.mjs`, `backup-postgres.mjs` and `restore-postgres.mjs`. `e2e.mjs` and `load.mjs` create accounts and refuse any address that is not this machine. Start the server for them with `BREACH_CHECK=off` and `AUTH_LIMIT_PER_MINUTE=200` (for `load.mjs` use `AUTH_LIMIT_PER_MINUTE=100000 HEALTH_LIMIT_PER_MINUTE=100000 SAVE_LIMIT_PER_MINUTE=100000`, or the per-address and per-account limits answer 429).
 
 ### Actions variables
 

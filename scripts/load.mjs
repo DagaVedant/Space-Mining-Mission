@@ -9,8 +9,9 @@
 //   --think-ms  pause of each player between requests (default 500; 0 sends as fast as the server answers)
 //
 // Like e2e.mjs it REFUSES any address that is not this machine, because it creates accounts and signs in a lot.
-// Start the server with BREACH_CHECK=off and a high AUTH_LIMIT_PER_MINUTE (for example 100000): with the default of
-// 12 a minute the per-address limit answers 429 almost at once, which is the limit working, not a load result.
+// Start the server with BREACH_CHECK=off and high AUTH_LIMIT_PER_MINUTE, HEALTH_LIMIT_PER_MINUTE and
+// SAVE_LIMIT_PER_MINUTE (for example 100000 each): with the defaults (12, 60 and 120 a minute) the limits answer 429
+// almost at once, which is the limit working, not a load result.
 // It prints, for each route, the number of requests, the errors (5xx, timeouts and connection errors count as errors;
 // 429 is shown on its own) and the 50th, 95th and 99th percentile and maximum of the response time in milliseconds.
 // The exit code is 1 when there was any error. Accounts are deleted again at the end.

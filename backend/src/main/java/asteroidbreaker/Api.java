@@ -51,6 +51,12 @@ class Api implements ErrorController {
     /** Account recovery is stricter: 10 attempts per hour per client and 5 failures per hour per account. */
     private final RateLimiter recoverClients = new RateLimiter(10, 60 * MINUTE);
     private final RateLimiter recoverFailures = new RateLimiter(5, 60 * MINUTE);
+    /** GET /api/health runs a database query, so it is limited per client address (default 60 a minute). */
+    private final RateLimiter healthChecks;
+    /** Requests with a bearer token the database does not know (expired, signed out, made up), per client address. */
+    private final RateLimiter badTokens;
+    /** Cloud save writes per account (default 120 a minute); players at one school share an address, not an account. */
+    private final RateLimiter saveWrites;
     private volatile boolean forwardedForLogged;
 
     Api(Store store, Settings settings, PasswordPolicy passwords, Game game) {
@@ -59,6 +65,9 @@ class Api implements ErrorController {
         this.passwords = passwords;
         this.game = game;
         this.clients = new RateLimiter(settings.authPerMinute(), MINUTE);
+        this.healthChecks = new RateLimiter(settings.healthPerMinute(), MINUTE);
+        this.badTokens = new RateLimiter(settings.badTokensPerMinute(), MINUTE);
+        this.saveWrites = new RateLimiter(settings.savesPerMinute(), MINUTE);
     }
 
     /** Answers without touching the database, so it says the process is up even while the database is down. */
@@ -68,7 +77,9 @@ class Api implements ErrorController {
     }
 
     @GetMapping("/api/health")
-    ResponseEntity<String> health() {
+    ResponseEntity<String> health(HttpServletRequest request) {
+        String from = clientAddress(request);
+        if (!healthChecks.allow(from)) throw rateLimited("Too many health checks. Try again shortly.", healthChecks, from);
         store.ping();
         return Json.entity(200, Json.obj("ok", true));
     }
@@ -107,7 +118,7 @@ class Api implements ErrorController {
         String password = text(body, "password");
         String account = accountKey(username);
         throwIfLocked(accountFailures, account);
-        Credentials row = store.findCredentials(username);
+        Credentials row = findCredentials(username);
         // a missing user costs the same hash as a wrong password, so the time does not say which usernames exist
         boolean valid = false;
         if (password.length() <= 128) {
@@ -126,7 +137,10 @@ class Api implements ErrorController {
     @PostMapping("/api/auth/logout")
     ResponseEntity<String> logout(HttpServletRequest request) {
         requireSession(request, true);
-        store.deleteSession(bearerToken(request));
+        String token = bearerToken(request);
+        store.deleteSession(token);
+        // the sockets that signed in with this session end with it; a match in progress is forfeited
+        game.disconnectSession(Crypto.sha256Hex(token));
         return ResponseEntity.status(204).build();
     }
 
@@ -134,6 +148,7 @@ class Api implements ErrorController {
     ResponseEntity<String> logoutAll(HttpServletRequest request) {
         User user = requireSession(request, true).user();
         store.revokeSessions(user.id());
+        game.disconnectAccount(user.id(), 4001, "session-ended");
         return ResponseEntity.status(204).build();
     }
 
@@ -150,6 +165,8 @@ class Api implements ErrorController {
         if (next.equals(current)) throw new Failure(400, "Choose a password that is different from the current one.", "weak_password");
         String token = store.changePassword(user, row.passwordHash(), Crypto.hashPassword(next));
         if (token == null) throw new Failure(409, "Your password was changed somewhere else. Sign in again.", "conflict");
+        // every older session is revoked, so every open socket of the account is signed out too
+        game.disconnectAccount(user.id(), 4001, "session-ended");
         return Json.entity(200, Json.obj("token", token));
     }
 
@@ -157,14 +174,15 @@ class Api implements ErrorController {
     @PostMapping("/api/auth/recover")
     ResponseEntity<String> recover(HttpServletRequest request) {
         limit(request);
-        if (!recoverClients.allow(clientAddress(request))) throw rateLimited();
+        String from = clientAddress(request);
+        if (!recoverClients.allow(from)) throw rateLimited(recoverClients, from);
         JsonNode body = body(request);
         String username = trim(text(body, "username"));
         String code = text(body, "recoveryCode");
         String next = text(body, "newPassword");
         String account = accountKey(username);
         throwIfLocked(recoverFailures, account);
-        Credentials row = store.findCredentials(username);
+        Credentials row = findCredentials(username);
         // compared even when the user or the code is missing, so the answer and the time are the same
         String given = Crypto.recoveryHash(code.length() > 64 ? "" : code);
         String stored = row == null || row.recoveryHash() == null ? Crypto.recoveryHash(Crypto.randomHex(16)) : row.recoveryHash();
@@ -177,6 +195,7 @@ class Api implements ErrorController {
         String token = store.recover(row.user(), row.recoveryHash(), Crypto.hashPassword(next), Crypto.recoveryHash(newCode));
         if (token == null) throw new Failure(401, "That username or recovery code is not right.", "invalid_recovery");
         recoverFailures.reset(account);
+        game.disconnectAccount(row.user().id(), 4001, "session-ended");
         return signedIn(row.user(), token, newCode, false);
     }
 
@@ -221,6 +240,7 @@ class Api implements ErrorController {
     @PutMapping("/api/save")
     ResponseEntity<String> putSave(HttpServletRequest request) {
         User user = requireUser(request);
+        if (!saveWrites.allow(user.id())) throw rateLimited("Too many saves. Try again shortly.", saveWrites, user.id());
         JsonNode body = body(request);
         JsonNode save = body == null ? null : body.get("save");
         JsonNode revisionNode = body == null ? null : body.get("revision");
@@ -292,7 +312,16 @@ class Api implements ErrorController {
 
     private Auth requireSession(HttpServletRequest request, boolean allowPasswordChange) {
         String token = bearerToken(request);
-        Auth auth = token == null ? null : store.authForToken(token);
+        Auth auth = null;
+        if (token != null) {
+            // each token the database has to look up costs a query: an address that keeps sending unknown ones waits
+            String from = clientAddress(request);
+            if (badTokens.blocked(from)) {
+                throw rateLimited("Too many requests with an expired or invalid session. Try again shortly.", badTokens, from);
+            }
+            auth = store.authForToken(token);
+            if (auth == null) badTokens.record(from);
+        }
         if (auth == null) throw new Failure(401, "Sign in to use this feature.");
         if (auth.mustChangePassword() && !allowPasswordChange) {
             throw new Failure(403, "You need to choose a new password before you continue.", "password_change_required");
@@ -334,12 +363,25 @@ class Api implements ErrorController {
 
     private static void throwIfLocked(RateLimiter failures, String account) {
         if (failures.blocked(account)) {
-            throw new Failure(429, "Too many failed attempts for this account. Try again later.", "rate_limited");
+            throw new Failure(429, "Too many failed attempts for this account. Try again later.", "rate_limited", failures.retryAfterSeconds(account));
         }
     }
 
-    private static Failure rateLimited() {
-        return new Failure(429, "Too many authentication attempts. Try again shortly.", "rate_limited");
+    private static Failure rateLimited(RateLimiter limiter, String key) {
+        return rateLimited("Too many authentication attempts. Try again shortly.", limiter, key);
+    }
+
+    /** Every 429 says when to come back: the seconds left in the window that was used up. */
+    private static Failure rateLimited(String message, RateLimiter limiter, String key) {
+        return new Failure(429, message, "rate_limited", limiter.retryAfterSeconds(key));
+    }
+
+    /** Null for a username with a control character (NUL and the like): it cannot exist, and the database refuses it. */
+    private Credentials findCredentials(String username) {
+        for (int i = 0; i < username.length(); i++) {
+            if (Character.isISOControl(username.charAt(i))) return null;
+        }
+        return store.findCredentials(username);
     }
 
     private static String bearerToken(HttpServletRequest request) {
@@ -350,7 +392,8 @@ class Api implements ErrorController {
     }
 
     private void limit(HttpServletRequest request) {
-        if (!clients.allow(clientAddress(request))) throw rateLimited();
+        String from = clientAddress(request);
+        if (!clients.allow(from)) throw rateLimited(clients, from);
     }
 
     /** See ClientAddress: with TRUSTED_PROXIES proxies in front, the entry that many places from the right. */

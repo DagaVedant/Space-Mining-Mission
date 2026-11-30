@@ -70,7 +70,9 @@ All times are in milliseconds. "Errors" are 5xx answers, timeouts and connection
 - If sign-in or wake-up time matters, move the Render service to a plan with more CPU. Nothing in the code can make
   one hash faster without weakening it.
 - Run `node scripts/load.mjs http://127.0.0.1:3001` against a local server again after changes (start it with
-  `BREACH_CHECK=off AUTH_LIMIT_PER_MINUTE=100000`). The script refuses any address that is not this machine.
+  `BREACH_CHECK=off AUTH_LIMIT_PER_MINUTE=100000 HEALTH_LIMIT_PER_MINUTE=100000 SAVE_LIMIT_PER_MINUTE=100000`; the
+  health and save limits are new since the figures above were taken). The script refuses any address that is not this
+  machine.
 - This was **not** run against the live service or a hosted database and must not be run against production (it
   creates accounts and signs in repeatedly).
 

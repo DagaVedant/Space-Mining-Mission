@@ -3,11 +3,13 @@ package asteroidbreaker;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -97,9 +99,17 @@ class Store {
 
     // accounts and sessions
 
-    /** Throws DuplicateKeyException when the username exists. */
+    /**
+     * Throws DuplicateKeyException when the username exists, also when it differs only in case. Older databases may
+     * already hold such pairs (there is no index on the lower-case name), so this only refuses new ones; two
+     * registrations of the same name wait for each other on an advisory lock, so they cannot both pass the check.
+     */
     void register(User user, String salt, String passwordHash, String recoveryHash) {
         tx.executeWithoutResult(status -> {
+            jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtext(?))", "username:" + user.username().toLowerCase(Locale.ROOT));
+            if (!jdbc.queryForList("SELECT 1 FROM users WHERE lower(username) = ? LIMIT 1", user.username().toLowerCase(Locale.ROOT)).isEmpty()) {
+                throw new DuplicateKeyException("username");
+            }
             jdbc.update(
                 "INSERT INTO users (id, username, salt, password_hash, created_at, recovery_hash) VALUES (?, ?, ?, ?, ?, ?)",
                 user.id(), user.username(), salt, passwordHash, System.currentTimeMillis(), recoveryHash);
@@ -126,13 +136,18 @@ class Store {
     }
 
     Auth authForToken(String token) {
+        return authForHash(Crypto.sha256Hex(token));
+    }
+
+    /** The same lookup by the stored hash of the token, for a socket that kept only the hash. */
+    Auth authForHash(String tokenHash) {
         List<Auth> rows = read(() -> jdbc.query(
             """
             SELECT users.id, users.username, users.must_change_password
             FROM sessions JOIN users ON sessions.user_id = users.id
             WHERE sessions.token_hash = ? AND sessions.expires_at > ?""",
             (rs, i) -> new Auth(new User(rs.getString(1), rs.getString(2)), rs.getBoolean(3)),
-            Crypto.sha256Hex(token), System.currentTimeMillis()));
+            tokenHash, System.currentTimeMillis()));
         return rows.isEmpty() ? null : rows.get(0);
     }
 

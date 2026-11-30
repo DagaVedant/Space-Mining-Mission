@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
         "ALLOWED_ORIGINS=http://localhost:5173", "BREACH_CHECK=off", "TRUSTED_PROXIES=1",
+        "HEALTH_LIMIT_PER_MINUTE=5", "SAVE_LIMIT_PER_MINUTE=5", "BAD_TOKEN_LIMIT_PER_MINUTE=5",
         "WS_MAX_SOCKETS=9", "WS_MAX_SOCKETS_PER_CLIENT=6", "WS_MAX_SOCKETS_PER_ACCOUNT=3"})
 class LimitsTest {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -43,13 +45,18 @@ class LimitsTest {
     @Autowired
     Store store;
 
-    record Reply(int status, String text) {
+    record Reply(int status, String text, HttpHeaders headers) {
         JsonNode json() throws Exception {
             return JSON.readTree(text);
         }
 
         String code() throws Exception {
             return json().path("code").asText(null);
+        }
+
+        /** The Retry-After header of a 429 answer, in seconds. */
+        int retryAfter() {
+            return Integer.parseInt(headers.firstValue("retry-after").orElseThrow(() -> new AssertionError("no Retry-After: " + text)));
         }
     }
 
@@ -60,12 +67,17 @@ class LimitsTest {
     }
 
     private Reply call(String method, String path, Object body, String forwardedFor) throws Exception {
+        return call(method, path, null, body, forwardedFor);
+    }
+
+    private Reply call(String method, String path, String token, Object body, String forwardedFor) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
             .header("Content-Type", "application/json");
         if (forwardedFor != null) request.header("X-Forwarded-For", forwardedFor);
-        request.method(method, HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
         HttpResponse<String> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        return new Reply(response.statusCode(), response.body());
+        return new Reply(response.statusCode(), response.body(), response.headers());
     }
 
     private Reply login(String username, String password, String from) throws Exception {
@@ -90,6 +102,9 @@ class LimitsTest {
         Reply limited = login("nobody_x", "wrong-password-xyz", via);
         assertEquals(429, limited.status());
         assertEquals("rate_limited", limited.code());
+        // every 429 says when to come back, and is not cached
+        assertTrue(limited.retryAfter() >= 1 && limited.retryAfter() <= 60, limited.headers().toString());
+        assertEquals("no-store", limited.headers().firstValue("cache-control").orElse(null));
 
         // changing the part the client controls does not help; another client is not affected
         assertEquals(429, login("nobody_y", "wrong-password-xyz", "203.0.113.77, " + client).status());
@@ -122,6 +137,7 @@ class LimitsTest {
         Reply locked = login(name, PASSWORD, address());
         assertEquals(429, locked.status(), "even the right password, from a client that never failed");
         assertEquals("rate_limited", locked.code());
+        assertTrue(locked.retryAfter() > 60 && locked.retryAfter() <= 15 * 60, "the account lock lasts up to 15 minutes: " + locked.retryAfter());
 
         // a username that does not exist answers the same way after the same number of failures
         String ghost = "ghost_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
@@ -158,6 +174,68 @@ class LimitsTest {
         }
         Reply limited = call("POST", "/api/auth/recover", Map.of("username", "nobody_late", "recoveryCode", "AAAAA-AAAAA-AAAAA-AAAAA", "newPassword", PASSWORD), client);
         assertEquals(429, limited.status());
+        assertTrue(limited.retryAfter() > 60, "the recovery limit is an hour: " + limited.retryAfter());
+    }
+
+    @Test
+    void recoveryWithAControlCharacterInTheUsernameIsRefusedLikeAnUnknownName() throws Exception {
+        String client = address();
+        Reply unknown = call("POST", "/api/auth/recover", Map.of("username", "nobody_x", "recoveryCode", "AAAAA-AAAAA-AAAAA-AAAAA", "newPassword", PASSWORD), client);
+        assertEquals(401, unknown.status());
+        for (String name : List.of("bob\u0000", "a\u0000b", "bob\u0007", "bob\u007f")) {
+            Reply reply = call("POST", "/api/auth/recover", Map.of("username", name, "recoveryCode", "AAAAA-AAAAA-AAAAA-AAAAA", "newPassword", PASSWORD), client);
+            assertEquals(401, reply.status(), "name of " + name.length() + " characters");
+            assertEquals("invalid_recovery", reply.code());
+            assertEquals(unknown.text(), reply.text());
+        }
+    }
+
+    @Test
+    void healthChecksAreLimitedPerClientAddress() throws Exception {
+        String client = address();
+        for (int i = 0; i < 5; i++) assertEquals(200, call("GET", "/api/health", null, client).status(), "check " + i);
+        Reply limited = call("GET", "/api/health", null, client);
+        assertEquals(429, limited.status());
+        assertEquals("rate_limited", limited.code());
+        assertTrue(limited.retryAfter() >= 1 && limited.retryAfter() <= 60);
+        // another address is not affected, and /api/live (no database) is not limited at all
+        assertEquals(200, call("GET", "/api/health", null, address()).status());
+        for (int i = 0; i < 8; i++) assertEquals(200, call("GET", "/api/live", null, client).status());
+    }
+
+    @Test
+    void unknownTokensAreLimitedPerClientAddressBeforeTheyCostAQuery() throws Exception {
+        String client = address();
+        String valid = seededToken("tok_");
+        // a request with no token at all never reaches the database and does not count
+        for (int i = 0; i < 8; i++) assertEquals(401, call("GET", "/api/me", null, client).status());
+        for (int i = 0; i < 5; i++) assertEquals(401, call("GET", "/api/me", "bogus" + i, null, client).status(), "token " + i);
+        Reply limited = call("GET", "/api/me", "bogus-late", null, client);
+        assertEquals(429, limited.status());
+        assertEquals("rate_limited", limited.code());
+        assertTrue(limited.retryAfter() >= 1 && limited.retryAfter() <= 60);
+        // players on other addresses are not affected
+        assertEquals(200, call("GET", "/api/me", valid, null, address()).status());
+        assertEquals(401, call("GET", "/api/me", "bogus-other", null, address()).status());
+    }
+
+    @Test
+    void cloudSaveWritesAreLimitedPerAccountNotPerAddress() throws Exception {
+        String school = address();
+        String first = seededToken("save_a_");
+        String second = seededToken("save_b_");
+        Map<String, Object> save = Map.of("v", 4, "money", 1, "lifetime", 1, "sector", 0, "sectorEarned", 0,
+            "levels", Map.of(), "won", false, "discoveries", List.of());
+        for (int i = 0; i < 5; i++) {
+            assertEquals(200, call("PUT", "/api/save", first, Map.of("save", save, "revision", i), school).status(), "write " + i);
+        }
+        Reply limited = call("PUT", "/api/save", first, Map.of("save", save, "revision", 5), school);
+        assertEquals(429, limited.status());
+        assertEquals("rate_limited", limited.code());
+        assertTrue(limited.retryAfter() >= 1 && limited.retryAfter() <= 60);
+        // a second player at the same address (a school) can still save, and reading is never limited
+        assertEquals(200, call("PUT", "/api/save", second, Map.of("save", save, "revision", 0), school).status());
+        assertEquals(200, call("GET", "/api/save", first, null, school).status());
     }
 
     // item 19: sockets per account, per client and in total

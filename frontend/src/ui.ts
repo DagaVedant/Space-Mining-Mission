@@ -112,6 +112,14 @@ function setWidth(id: string, pct: number): void {
   el(id).style.width = v;
 }
 
+/** The text name of a picture-only element (pixel icons, bars), rewritten only when it changes. */
+function setLabel(id: string, label: string): void {
+  const key = id + ':label';
+  if (cache.get(key) === label) return;
+  cache.set(key, label);
+  el(id).setAttribute('aria-label', label);
+}
+
 let hudBuilt = false;
 let shopApi: ShopApi | null = null;
 let shopTimer = 0;
@@ -145,7 +153,7 @@ function drawIcon(rows: string[], on: string, frac: number): string {
       }
     }
   }
-  return `<svg viewBox="0 0 ${w + 2} ${h + 2}" shape-rendering="crispEdges">${out}</svg>`;
+  return `<svg viewBox="0 0 ${w + 2} ${h + 2}" shape-rendering="crispEdges" aria-hidden="true">${out}</svg>`;
 }
 function iconRow(rows: string[], on: string, value: number, max: number): string {
   const n = 10;
@@ -167,7 +175,7 @@ function buildHud(): void {
   const slots = Array.from({ length: 9 }, (_, i) => {
     const o = ORE_IDS[i];
     if (!o) return '<div class="slot"></div>';
-    return `<div class="slot" id="slot-${o}" title="${escapeHtml(ORES[o].name)}">${oreIcon(o, 'ic')}<b class="n"></b></div>`;
+    return `<div class="slot" id="slot-${o}" role="img" aria-label="${escapeHtml(ORES[o].name)}" title="${escapeHtml(ORES[o].name)}">${oreIcon(o, 'ic')}<b class="n"></b></div>`;
   }).join('');
   h.innerHTML = `
     <div id="hurt"></div>
@@ -184,15 +192,16 @@ function buildHud(): void {
     <div id="toasts" aria-live="polite"></div>
     </div>
     <div class="win contracts"><div class="wt"><span>CONTRACTS</span><button id="discovery-log" type="button" aria-label="Open discovery log">LOG <span id="discovery-count">0/0</span></button></div><div class="wb" id="contracts"></div></div>
+    <canvas id="minimap" width="128" height="128" role="img" aria-label="Sector map"></canvas>
     <div id="bossbar" class="hidden"><span id="boss-name"></span><div class="track"><i id="b-boss"></i></div></div>
     <div id="banner" class="hidden"></div>
     <div id="hint" class="hidden"></div>
     <div id="pricebar" class="plate"><div class="pl">PRICES</div><div id="ticker"></div></div>
     <div class="keys" id="keys">WASD move | Shift turbo | Space fire | J/L aim | E dock / gate | Esc pause | M mute</div>
     <div id="dock">
-      <div class="vitals"><div id="hearts" class="icons"></div><div id="bolts" class="icons"></div></div>
-      <div id="shield-bar" class="xp shield hidden"><i id="b-shield"></i></div>
-      <div class="xp" title="Sector quota"><i id="b-goal"></i></div>
+      <div class="vitals"><div id="hearts" class="icons" role="img" aria-label="Hull"></div><div id="bolts" class="icons" role="img" aria-label="Fuel"></div></div>
+      <div id="shield-bar" class="xp shield hidden" role="img" aria-label="Shield"><i id="b-shield"></i></div>
+      <div class="xp" title="Sector quota" aria-hidden="true"><i id="b-goal"></i></div>
       <div id="hotbar">${slots}</div>
     </div>`;
   root().appendChild(h);
@@ -217,6 +226,9 @@ export const hud = {
     if (!hudBuilt) return;
     el('hud').classList.add('hidden');
   },
+  minimap(): CanvasRenderingContext2D {
+    return (el('minimap') as HTMLCanvasElement).getContext('2d') as CanvasRenderingContext2D;
+  },
   update(s: HudState): void {
     const used = cargoTotal(s.cargo);
     const hearts = iconRow(HEART, '#d83a3a', s.hull, s.hullMax);
@@ -229,8 +241,12 @@ export const hud = {
       cache.set('bolts', bolts);
       el('bolts').innerHTML = bolts;
     }
+    setLabel('hearts', `Hull ${Math.ceil(s.hull)} of ${Math.round(s.hullMax)}`);
+    setLabel('bolts', `Fuel ${Math.ceil(s.fuel)} of ${Math.round(s.fuelMax)}`);
+    if (s.shieldMax > 0) setLabel('shield-bar', `Shield ${Math.ceil(s.shield)} of ${Math.round(s.shieldMax)}`);
     for (const o of ORE_IDS) {
       const slot = el(`slot-${o}`);
+      setLabel(`slot-${o}`, `${ORES[o].name}: ${s.cargo[o]} in the hold`);
       slot.classList.toggle('has', s.cargo[o] > 0);
       setText(`slot-${o}:n`, s.cargo[o] > 0 ? String(s.cargo[o]) : '', slot.querySelector('.n') as HTMLElement);
     }
@@ -267,7 +283,10 @@ export const hud = {
       const cls = ch > 0.4 ? 'up' : ch < -0.4 ? 'down' : '';
       const sign = ch > 0.4 ? '+' : '';
       const ev = targetMult(s.market, o) !== 1 ? ' ev' : '';
-      return `<div class="tk${ev}">${oreIcon(o)}<span>${escapeHtml(ORES[o].name)}</span><b>${money(priceOf(s.market, o))}</b><em class="${cls}">${sign}${ch.toFixed(0)}%</em></div>`;
+      // one name for the whole item: on a phone the name text is hidden and only the icon is left
+      const trend = ch > 0.4 || ch < -0.4 ? `${ch > 0 ? 'up' : 'down'} ${Math.abs(Math.round(ch))} percent` : 'steady';
+      const said = `${ORES[o].name} ${money(priceOf(s.market, o))}, ${trend}`;
+      return `<div class="tk${ev}" role="img" aria-label="${escapeHtml(said)}">${oreIcon(o)}<span>${escapeHtml(ORES[o].name)}</span><b>${money(priceOf(s.market, o))}</b><em class="${cls}">${sign}${ch.toFixed(0)}%</em></div>`;
     }).join('');
     const tkFull = tk + (s.market.events.length ? `<div class="evt">${s.market.events.map((e) => escapeHtml(e.label)).join(' / ')}</div>` : '');
     if (cache.get('tk') !== tkFull) {
@@ -335,10 +354,65 @@ export interface OverlayButton {
 }
 
 let overlayEl: HTMLElement | null = null;
+let releaseFocus: (() => void) | null = null;
+
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]';
+
+/** The controls Tab can reach inside a dialog right now: not disabled, not hidden. */
+function focusableIn(dialog: HTMLElement): HTMLElement[] {
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (node) => !node.hasAttribute('disabled') && node.tabIndex >= 0 && node.getClientRects().length > 0,
+  );
+}
+
+/**
+ * Keeps Tab (and Shift+Tab) inside a modal dialog until closeOverlay, then gives focus back to what
+ * had it when the dialog opened. With onEscape, Escape calls it instead of reaching the game's own
+ * key handler. Only Tab and that Escape are touched; every other key goes on to the game as before.
+ */
+function trapFocus(dialog: HTMLElement, onEscape?: () => void): void {
+  releaseFocus?.();
+  const active = document.activeElement;
+  const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && onEscape) {
+      event.preventDefault();
+      event.stopPropagation();
+      onEscape();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const nodes = focusableIn(dialog);
+    if (!nodes.length) {
+      event.preventDefault();
+      return;
+    }
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    const at = document.activeElement;
+    if (!dialog.contains(at)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && at === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && at === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  releaseFocus = () => {
+    document.removeEventListener('keydown', onKey, true);
+    releaseFocus = null;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+}
 
 export function closeOverlay(): void {
   overlayEl?.remove();
   overlayEl = null;
+  releaseFocus?.();
 }
 
 export function showOverlay(title: string, body: string, buttons: OverlayButton[], extra = ''): void {
@@ -356,6 +430,7 @@ export function showOverlay(title: string, body: string, buttons: OverlayButton[
   }
   root().appendChild(o);
   overlayEl = o;
+  trapFocus(o.firstElementChild as HTMLElement);
   (box.querySelector('button.primary') as HTMLElement | null)?.focus();
 }
 
@@ -429,7 +504,8 @@ export function showDiscoveryLog(save: SaveData, onClose: () => void): void {
   }).join('');
   showOverlay(
     'DISCOVERY LOG',
-    `${save.discoveries.length} / ${DISCOVERY_SITES.length} sites recovered. Sites are optional and do not block sector gates.`,
+    `${save.discoveries.length} / ${DISCOVERY_SITES.length} sites recovered. Sites are optional and do not block sector gates.<br>
+     Map: white ship, orange station and gate, purple gravity well, blue planet, red pirate, gold salvage site.`,
     [{ label: 'Back to flight', primary: true, onClick: onClose }],
     `<ul class="discovery-log">${rows}</ul>`,
   );
@@ -482,15 +558,15 @@ export function showSettings(onClose: () => void = closeOverlay): void {
     <section class="win settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="wt" id="settings-title">SETTINGS</div>
       <div class="wb settings-body">
-        <label>Aim sensitivity <output data-value="aimSensitivity"></output>
-          <input type="range" min="0.25" max="2" step="0.05" data-setting="aimSensitivity">
-        </label>
-        <label>Audio volume <output data-value="volume"></output>
-          <input type="range" min="0" max="1" step="0.05" data-setting="volume">
-        </label>
-        <label>HUD scale <output data-value="hudScale"></output>
-          <input type="range" min="0.75" max="1.5" step="0.05" data-setting="hudScale">
-        </label>
+        <div class="slider"><label for="setting-aimSensitivity">Aim sensitivity</label><output for="setting-aimSensitivity" data-value="aimSensitivity"></output>
+          <input id="setting-aimSensitivity" type="range" min="0.25" max="2" step="0.05" data-setting="aimSensitivity">
+        </div>
+        <div class="slider"><label for="setting-volume">Audio volume</label><output for="setting-volume" data-value="volume"></output>
+          <input id="setting-volume" type="range" min="0" max="1" step="0.05" data-setting="volume">
+        </div>
+        <div class="slider"><label for="setting-hudScale">HUD scale</label><output for="setting-hudScale" data-value="hudScale"></output>
+          <input id="setting-hudScale" type="range" min="0.75" max="1.5" step="0.05" data-setting="hudScale">
+        </div>
         <label class="check"><input type="checkbox" data-setting="screenShake"> Screen shake</label>
         <label class="check"><input type="checkbox" data-setting="reducedMotion"> Reduce flashes and motion</label>
         <label class="check"><input type="checkbox" data-setting="showTutorial"> Show launch tutorial</label>
@@ -523,6 +599,8 @@ export function showSettings(onClose: () => void = closeOverlay): void {
       const output = overlay.querySelector<HTMLOutputElement>(`[data-value="${key}"]`)!;
       const updateOutput = (): void => {
         output.value = key === 'volume' ? `${Math.round(Number(input.value) * 100)}%` : `${Number(input.value).toFixed(2)}×`;
+        // read out as "50%", not as the raw 0.5
+        input.setAttribute('aria-valuetext', output.value);
       };
       updateOutput();
       input.addEventListener('input', () => {
@@ -543,6 +621,8 @@ export function showSettings(onClose: () => void = closeOverlay): void {
     });
   }
   overlay.querySelector('[data-close]')?.addEventListener('click', onClose);
+  // Escape closes the dialog the way Done does; the game's own Escape (pause) does not also run
+  trapFocus(overlay.firstElementChild as HTMLElement, onClose);
   overlay.querySelector<HTMLSelectElement>('[data-binding]')?.focus();
 }
 
@@ -873,7 +953,13 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
   link('Loadout', 'loadout');
   link(ready ? `Contracts (${ready} ready)` : 'Contracts', 'contracts');
   link('Account', 'account');
-  button('.menu-nav', 'Settings', () => showSettings(() => showMenu(save, account, actions, notice, away)));
+  button('.menu-nav', 'Settings', () =>
+    showSettings(() => {
+      showMenu(save, account, actions, notice, away);
+      // the menu is drawn again, so focus goes back to the button that opened the dialog
+      document.querySelector<HTMLElement>('.menu-nav [data-settings]')?.focus();
+    }),
+  ).dataset.settings = '';
   link('How to play', 'how');
   if (save) {
     button('.menu-nav', 'New campaign', () => {
@@ -1106,42 +1192,15 @@ function pips(level: number, max: number): string {
 type Tab = 'market' | 'upgrades' | 'contracts';
 let tab: Tab = 'market';
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'market', label: 'Sell ore' },
+  { id: 'market', label: 'Market' },
   { id: 'upgrades', label: 'Upgrades' },
   { id: 'contracts', label: 'Contracts' },
 ];
 
 const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-/** Station art: a big picture in a dark display slot. */
+/** Company shop art: a big picture in a dark display slot. */
 const art = (svg: string): string => `<div class="art">${svg}</div>`;
-
-/** A fuel or hull pump: gauge, price and one big button. */
-function pump(act: 'refuel' | 'repair', have: number, max: number, cost: number, money_: number): string {
-  const fuel = act === 'refuel';
-  const missing = Math.ceil(max - have);
-  const share = have / max;
-  const low = share < (fuel ? 0.4 : 0.5);
-  const name = fuel ? 'Fuel' : 'Hull';
-  const label =
-    missing <= 0
-      ? fuel
-        ? 'Tank full'
-        : 'Hull sound'
-      : money_ < 1
-        ? 'No cash'
-        : money_ < cost
-          ? `${fuel ? 'Add' : 'Patch'} what ${money(money_)} buys`
-          : `${fuel ? 'Refuel' : 'Repair'} ${money(cost)}`;
-  return `<div class="pump ${act}${low ? ' low' : ''}">
-    ${art(shopArt(fuel ? 'fuel' : 'patch'))}
-    <div class="gauge">
-      <div class="gauge-head"><b>${escapeHtml(name)}</b><span>${Math.ceil(have)} / ${max}</span>${low ? `<em>Low ${name.toLowerCase()}</em>` : ''}</div>
-      <div class="track" role="meter" aria-label="${escapeHtml(name)}" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${Math.ceil(have)}"><i style="width:${Math.max(0, Math.min(100, share * 100))}%"></i></div>
-    </div>
-    <button class="buy" data-act="${act}" ${missing > 0 && money_ >= 1 ? '' : 'disabled'}>${label}</button>
-  </div>`;
-}
 
 function renderShop(): void {
   const api = shopApi;
@@ -1159,77 +1218,84 @@ function renderShop(): void {
   const act = api.active();
   const offers = api.offers();
 
-  const rc = repairCost(Math.ceil(stats.hullMax - hull), sector);
-  const fc = refuelCost(Math.ceil(stats.fuelMax - fuel), sector);
-  const service = `<div class="pumps">
-    ${pump('refuel', fuel, stats.fuelMax, fc, save.money)}
-    ${pump('repair', hull, stats.hullMax, rc, save.money)}
-    <button class="both" data-act="service" ${rc + fc > 0 && save.money >= 1 ? '' : 'disabled'}><span>Fill and fix</span><b>${money(rc + fc)}</b></button>
-  </div>`;
-
   let body: string;
   if (tab === 'market') {
     let holdValue = 0;
-    const items = ORE_IDS.map((o) => {
+    const rows = ORE_IDS.map((o) => {
       const p = api.market.prices[o];
       holdValue += p * cargo[o];
       const ch = ((p - api.market.prev[o]) / api.market.prev[o]) * 100;
-      const [cls, trend] = ch > 0.4 ? ['up', `Up ${ch.toFixed(0)}%`] : ch < -0.4 ? ['down', `Down ${(-ch).toFixed(0)}%`] : ['', 'Steady'];
+      const cls = ch > 0.4 ? 'up' : ch < -0.4 ? 'down' : '';
       const ev = api.market.events.find((e) => e.ore === o);
-      return `<li class="item">
-        ${art(oreIcon(o, ''))}
-        <h3>${escapeHtml(ORES[o].name)}</h3>
-        <p class="price">${money(p)} <small>each</small></p>
-        <p class="info"><em class="${cls}">${trend}</em>${ev ? `<span class="evtag">${escapeHtml(ev.label.split(':')[0])}</span>` : ''}</p>
-        <p class="info">In hold: ${cargo[o]}</p>
-        <button class="buy" data-act="sell" data-id="${escapeHtml(o)}" ${cargo[o] ? '' : 'disabled'}>${cargo[o] ? `Sell for ${money(p * cargo[o])}` : 'Nothing to sell'}</button>
-      </li>`;
+      return `<tr>
+        <td>${oreIcon(o, 'oi sw')}${escapeHtml(ORES[o].name)}${ev ? `<small class="evtag">${escapeHtml(ev.label.split(':')[0])}</small>` : ''}</td>
+        <td class="num">${money(p)}</td>
+        <td class="num"><em class="${cls}">${ch > 0.4 ? '+' : ''}${ch.toFixed(0)}%</em></td>
+        <td class="num">${cargo[o]}</td>
+        <td class="num">${money(p * cargo[o])}</td>
+        <td class="r"><button data-act="sell" data-id="${escapeHtml(o)}" aria-label="Sell ${escapeHtml(ORES[o].name)}" ${cargo[o] ? '' : 'disabled'}>Sell</button></td>
+      </tr>`;
     }).join('');
+    const hullMissing = Math.ceil(stats.hullMax - hull);
+    const fuelMissing = Math.ceil(stats.fuelMax - fuel);
+    const rc = repairCost(hullMissing, sector);
+    const fc = refuelCost(fuelMissing, sector);
     body = `
-      <ul class="shelf ores">${items}</ul>
-      <button class="primary sell-all" data-act="sellall" ${cargoTotal(cargo) ? '' : 'disabled'}>${cargoTotal(cargo) ? `Sell all cargo for ${money(holdValue)}` : 'Cargo hold is empty'}</button>`;
+      <div class="sub-h">Ore buyers</div>
+      <table class="grid">
+        <thead><tr><th>Ore</th><th class="num">Price</th><th class="num">Trend</th><th class="num">Hold</th><th class="num">Value</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr><td colspan="4">Total cargo value</td><td class="num">${money(holdValue)}</td><td class="r"><button class="primary" data-act="sellall" ${cargoTotal(cargo) ? '' : 'disabled'}>Sell all</button></td></tr></tfoot>
+      </table>
+      <div class="sub-h">Ship service</div>
+      <table class="grid">
+        <thead><tr><th>System</th><th class="num">Level</th><th class="num">Cost</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>Hull</td><td class="num">${Math.ceil(hull)} / ${stats.hullMax}</td><td class="num">${hullMissing > 0 ? money(rc) : '-'}</td><td class="r"><button data-act="repair" ${hullMissing > 0 && save.money >= 1 ? '' : 'disabled'}>Repair</button></td></tr>
+          <tr><td>Fuel</td><td class="num">${Math.ceil(fuel)} / ${stats.fuelMax}</td><td class="num">${fuelMissing > 0 ? money(fc) : '-'}</td><td class="r"><button data-act="refuel" ${fuelMissing > 0 && save.money >= 1 ? '' : 'disabled'}>Refuel</button></td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="2">Full service</td><td class="num">${money(rc + fc)}</td><td class="r"><button data-act="service" ${hullMissing + fuelMissing > 0 ? '' : 'disabled'}>Do both</button></td></tr></tfoot>
+      </table>`;
   } else if (tab === 'upgrades') {
-    const items = UPGRADES.map((u) => {
+    const rows = UPGRADES.map((u) => {
       const lvl = save.levels[u.id];
       const maxed = lvl >= u.max;
       const cost = maxed ? 0 : upgradeCost(u.id, lvl);
-      const can = !maxed && canBuyUpgrade(save, u.id);
-      const label = maxed ? 'Maxed' : can ? 'Buy' : save.money < cost ? `Need ${money(cost - save.money)} more` : 'Locked';
-      return `<li class="item">
-        ${art(shopArt(u.id))}
-        <h3>${escapeHtml(u.name)}</h3>
-        <p class="info">${escapeHtml(u.desc)}</p>
-        <p class="level">Level ${lvl} / ${u.max} ${pips(lvl, u.max)}</p>
-        <p class="price">${maxed ? 'Sold out' : money(cost)}</p>
-        <button class="buy" data-act="buy" data-id="${escapeHtml(u.id)}" aria-label="${escapeHtml(label)} ${escapeHtml(u.name)}" ${can ? '' : 'disabled'}>${label}</button>
-      </li>`;
+      return `<tr>
+        <td><b>${escapeHtml(u.name)}</b></td>
+        <td class="desc">${escapeHtml(u.desc)}</td>
+        <td>${pips(lvl, u.max)}</td>
+        <td class="num">${maxed ? '-' : money(cost)}</td>
+        <td class="r"><button data-act="buy" data-id="${escapeHtml(u.id)}" aria-label="${maxed ? 'Maxed' : 'Buy'} ${escapeHtml(u.name)}" ${maxed || !canBuyUpgrade(save, u.id) ? 'disabled' : ''}>${maxed ? 'Maxed' : 'Buy'}</button></td>
+      </tr>`;
     }).join('');
-    body = `<ul class="shelf">${items}</ul>`;
+    body = `<table class="grid">
+      <thead><tr><th>Equipment</th><th>Effect</th><th>Level</th><th class="num">Cost</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
   } else {
-    const card = (c: Contract, mode: 'active' | 'offer'): string => {
+    const row = (c: Contract, mode: 'active' | 'offer'): string => {
       const left = Math.max(0, Math.round(c.deadline - clock));
       const have = cargo[c.ore];
       const btn =
         mode === 'offer'
-          ? `<button class="buy" data-act="accept" data-id="${c.id}" ${act.length >= 2 ? 'disabled' : ''}>${act.length >= 2 ? 'Two already held' : 'Accept'}</button>`
+          ? `<button data-act="accept" data-id="${c.id}" aria-label="Accept ${c.qty} ${escapeHtml(ORES[c.ore].name)}" ${act.length >= 2 ? 'disabled' : ''}>Accept</button>`
           : have >= c.qty
             ? `<button class="primary" data-act="deliver">Deliver</button>`
-            : `<button class="buy" disabled>${have} / ${c.qty} in hold</button>`;
-      return `<li class="item">
-        ${art(oreIcon(c.ore, ''))}
-        <h3>${c.qty} ${escapeHtml(ORES[c.ore].name)}</h3>
-        <p class="price">Pays ${money(c.reward)}</p>
-        <p class="info">Time left ${mmss(left)}</p>
-        ${btn}
-      </li>`;
+            : `<span class="dim">${have} / ${c.qty} held</span>`;
+      return `<tr>
+        <td>${oreIcon(c.ore, 'oi sw')}${escapeHtml(ORES[c.ore].name)}</td>
+        <td class="num">${c.qty}</td>
+        <td class="num">${mmss(left)}</td>
+        <td class="num">${money(c.reward)}</td>
+        <td class="r">${btn}</td>
+      </tr>`;
     };
-    const shelf = (list: Contract[], mode: 'active' | 'offer', none: string): string =>
-      list.length ? `<ul class="shelf">${list.map((c) => card(c, mode)).join('')}</ul>` : `<p class="note">${escapeHtml(none)}</p>`;
+    const head = '<thead><tr><th>Ore</th><th class="num">Qty</th><th class="num">Time</th><th class="num">Pays</th><th></th></tr></thead>';
     body = `
       <div class="sub-h">Accepted (${act.length} / 2)</div>
-      ${shelf(act, 'active', 'No accepted contracts.')}
-      <div class="sub-h">On offer <button class="mini" data-act="refresh">Reroll</button></div>
-      ${shelf(offers, 'offer', 'No offers right now.')}
+      <table class="grid">${head}<tbody>${act.map((c) => row(c, 'active')).join('') || '<tr><td colspan="5" class="empty">No accepted contracts.</td></tr>'}</tbody></table>
+      <div class="sub-h">Available <button class="mini" data-act="refresh">Reroll</button></div>
+      <table class="grid">${head}<tbody>${offers.map((c) => row(c, 'offer')).join('') || '<tr><td colspan="5" class="empty">No offers right now.</td></tr>'}</tbody></table>
       <p class="note">Contracts are filled automatically when you dock with enough ore. Late contracts pay nothing.</p>`;
   }
 
@@ -1243,10 +1309,12 @@ function renderShop(): void {
         ? `Quota: ${money(info.goal - info.earned)} more`
         : `Mission: ${mission.description} (${mission.progress}/${mission.target})`;
   const html = `
-    <div class="wt"><span>HOME STATION - ${escapeHtml(info.name.toUpperCase())}</span><div class="funds"><label>CASH</label><b class="lcd">${money(save.money)}</b></div></div>
+    <div class="wt"><span>HOME STATION - ${escapeHtml(info.name.toUpperCase())}</span><button class="x" data-act="launch" title="Launch (E)" aria-label="Launch">X</button></div>
     <div class="wb">
-      ${service}
-      <div class="tabs">${TABS.map((t) => `<button class="tab ${t.id === tab ? 'on' : ''}" data-act="tab" data-id="${escapeHtml(t.id)}" aria-pressed="${t.id === tab}">${escapeHtml(t.label)}</button>`).join('')}</div>
+      <div class="shop-top">
+        <div class="tabs">${TABS.map((t) => `<button class="tab ${t.id === tab ? 'on' : ''}" data-act="tab" data-id="${escapeHtml(t.id)}" aria-pressed="${t.id === tab}">${escapeHtml(t.label)}</button>`).join('')}</div>
+        <div class="funds"><label>CASH</label><b class="lcd">${money(save.money)}</b></div>
+      </div>
       <div class="tabbody">${body}</div>
       <div class="statusbar">
         <div class="quota"><span>${escapeHtml(info.quotaLabel)}</span><div class="track goal"><i style="width:${pct}%"></i></div><span>${money(info.earned)} / ${money(info.goal)}</span><span class="gate">${mission.complete ? 'Mission complete - ' : ''}${escapeHtml(gate)}</span></div>
@@ -1280,6 +1348,7 @@ export function openShop(api: ShopApi): void {
   o.innerHTML = '<div class="shop" id="shop" role="dialog" aria-modal="true" aria-label="Home station"></div>';
   root().appendChild(o);
   overlayEl = o;
+  trapFocus(o.firstElementChild as HTMLElement);
   o.addEventListener('pointerdown', () => (pressed = true));
   window.addEventListener('pointerup', () => (pressed = false));
   o.addEventListener('click', (ev) => {

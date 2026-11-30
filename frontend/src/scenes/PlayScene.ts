@@ -173,6 +173,7 @@ interface Boss extends Spr {
   spawnCd: number;
 }
 
+const ROCK_MAP_COLOR = { volatile: '#ff8a24', crystal: '#8ff0e4', dense: '#d7dee6', comet: '#ffffff' };
 const PULSE_RADIUS = 320;
 const PULSE_COOLDOWN = 12;
 
@@ -242,6 +243,8 @@ export class PlayScene extends Phaser.Scene {
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private settings!: GameSettings;
   private touch!: TouchControls;
+  private mm!: CanvasRenderingContext2D;
+  private mmTick = 0;
   private aimSource: AimSource = 'pointer';
 
   private clock = 0;
@@ -421,6 +424,7 @@ export class PlayScene extends Phaser.Scene {
     });
 
     hud.show();
+    this.mm = hud.minimap();
     document.getElementById('discovery-log')?.addEventListener('click', this.discoveryLogHandler);
     if (this.settings.showTutorial && !run) this.showFlightSchool();
     hud.toast(this.voyage.info().name, 'info');
@@ -1768,6 +1772,8 @@ export class PlayScene extends Phaser.Scene {
     this.updateStation(dt);
     this.updateHint();
     this.updateHud();
+    this.mmTick = (this.mmTick + 1) % 2;
+    if (this.mmTick === 0) this.drawMinimap();
   }
 
   private updateMarket(dt: number): void {
@@ -2624,5 +2630,79 @@ export class PlayScene extends Phaser.Scene {
       discoveryTotal: DISCOVERY_SITES.length,
       pulse: { key: this.settings.bindings.pulse, wait: this.pulseCd },
     });
+  }
+
+  /** The sector in a small round window: the whole square fits inside the circle, so no corner is cut off. */
+  private drawMinimap(): void {
+    const c = this.mm;
+    const px = Math.round(c.canvas.clientWidth * (window.devicePixelRatio || 1));
+    if (px < 16) return;
+    // drawn in a 180 unit square, whatever size the HUD scale makes the canvas
+    if (c.canvas.width !== px) {
+      c.canvas.width = px;
+      c.canvas.height = px;
+    }
+    const W = 180;
+    const side = W * 0.68;
+    const k = side / this.S;
+    c.save();
+    c.setTransform(px / W, 0, 0, px / W, 0, 0);
+    c.clearRect(0, 0, W, W);
+    c.beginPath();
+    c.arc(W / 2, W / 2, W / 2, 0, Math.PI * 2);
+    c.clip();
+    c.fillStyle = '#000000';
+    c.fillRect(0, 0, W, W);
+    c.translate((W - side) / 2, (W - side) / 2);
+    c.strokeStyle = '#3a2a26';
+    c.lineWidth = 1;
+    c.strokeRect(0.5, 0.5, side - 1, side - 1);
+    for (const w of this.wells) {
+      c.strokeStyle = '#b35cf0';
+      c.beginPath();
+      c.arc(w.x * k, w.y * k, WELL_R * k * 0.6, 0, Math.PI * 2);
+      c.stroke();
+    }
+    for (const planet of this.planets) {
+      c.fillStyle = '#86a9c9';
+      c.beginPath();
+      c.arc(planet.x * k, planet.y * k, Math.max(2, planet.radius * k), 0, Math.PI * 2);
+      c.fill();
+    }
+    for (const site of this.discoverySites) {
+      const found = this.save.discoveries.includes(site.id);
+      c.fillStyle = found ? '#8bc97c' : site.kind === 'wreck' ? '#9ca9ad' : site.kind === 'cache' ? '#e7a849' : '#64d4d7';
+      c.beginPath();
+      c.arc(site.worldX * k, site.worldY * k, found ? 3 : 4, 0, Math.PI * 2);
+      c.fill();
+    }
+    for (const r of this.rocks.getChildren() as Rock[]) {
+      c.fillStyle = r.kind === 'plain' ? '#6a625a' : ROCK_MAP_COLOR[r.kind];
+      const s = r.kind !== 'plain' ? 3.5 : r.sz === 'L' ? 3 : r.sz === 'M' ? 2 : 1.2;
+      c.fillRect(r.x * k - s / 2, r.y * k - s / 2, s, s);
+    }
+    c.fillStyle = '#e8832a';
+    c.fillRect(this.cx * k - 4, this.cy * k - 4, 8, 8);
+    if (this.voyage.hasGate) {
+      c.strokeStyle = this.gateOpen() ? '#e8832a' : '#59616b';
+      c.beginPath();
+      c.arc(this.gx * k, this.gy * k, 4, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.fillStyle = '#e5483a';
+    for (const p of this.pirates.getChildren() as Pirate[]) c.fillRect(p.x * k - 2, p.y * k - 2, 4, 4);
+    if (this.boss) c.fillRect(this.boss.x * k - 5, this.boss.y * k - 5, 10, 10);
+    c.fillStyle = '#6fd0ff';
+    for (const d of this.drones.getChildren() as Drone[]) c.fillRect(d.x * k - 1.5, d.y * k - 1.5, 3, 3);
+    const cam = this.cameras.main;
+    c.strokeStyle = 'rgba(217,221,226,0.35)';
+    c.strokeRect(cam.scrollX * k, cam.scrollY * k, cam.width * k, cam.height * k);
+    if (!this.dead) {
+      c.fillStyle = '#ffffff';
+      c.beginPath();
+      c.arc(this.player.x * k, this.player.y * k, 2.6, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
   }
 }

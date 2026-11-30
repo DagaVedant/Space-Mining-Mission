@@ -39,12 +39,49 @@ class LimitsUnitTest {
     }
 
     @Test
+    void retryAfterIsTheWholeSecondsLeftInTheWindowAndAtLeastOne() {
+        AtomicLong now = new AtomicLong(0);
+        RateLimiter limiter = new RateLimiter(1, 60_000, now::get);
+        assertEquals(1, limiter.retryAfterSeconds("unknown"));
+        assertTrue(limiter.allow("a"));
+        assertEquals(60, limiter.retryAfterSeconds("a"));
+        now.set(1);
+        assertEquals(60, limiter.retryAfterSeconds("a"), "a partly used second rounds up");
+        now.set(30_000);
+        assertEquals(30, limiter.retryAfterSeconds("a"));
+        now.set(59_999);
+        assertEquals(1, limiter.retryAfterSeconds("a"));
+    }
+
+    @Test
     void madeUpKeysCannotUseUnboundedMemory() {
         RateLimiter limiter = new RateLimiter(1, 3_600_000);
         // far more keys than the cap: the limiter keeps working and does not grow past it
         for (int i = 0; i < 100_000; i++) assertTrue(limiter.allow("key-" + i));
         assertTrue(limiter.allow("one-more"));
         assertTrue(limiter.size() <= 20_000, "size " + limiter.size());
+    }
+
+    @Test
+    void expiredKeysAreForgottenByTheFirstRequestAfterTheirWindowAndLiveOnesAreKept() {
+        AtomicLong now = new AtomicLong(0);
+        RateLimiter limiter = new RateLimiter(5, 1000, now::get);
+        for (int i = 0; i < 100; i++) limiter.record("old-" + i);
+        assertEquals(100, limiter.size());
+        now.set(500);
+        limiter.record("young");
+        assertEquals(101, limiter.size(), "nothing has expired yet");
+        now.set(1001);
+        // a check of another key is enough: no timer and no database
+        assertFalse(limiter.blocked("someone-else"));
+        assertEquals(1, limiter.size(), "the 100 expired keys are gone, the live one stays");
+        assertFalse(limiter.blocked("young"));
+        now.set(1600);
+        limiter.record("next");
+        assertEquals(2, limiter.size(), "a sweep runs at most once per window: young expires only at the next one");
+        now.set(2100);
+        limiter.record("last");
+        assertEquals(2, limiter.size(), "young is gone; next and last remain");
     }
 
     @Test

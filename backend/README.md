@@ -29,9 +29,9 @@ is tested against a local stand-in for the range API. They use random names in t
 
 | Test class | What it covers |
 | --- | --- |
-| `ServerTest` | the whole service on a random port: accounts, versioned saves, a ranked match to the end, a disconnect, errors, CORS, a server shutdown that must not decide a match |
-| `AccountTest` | password rules, Argon2id and the upgrade of old hashes, recovery codes, forced change, account deletion, WebSocket origins, headers, request log, summary, database outage (503), query timeout |
-| `LimitsTest` | per client and per account rate limits, recovery limits, `X-Forwarded-For`, socket caps |
+| `ServerTest` | the whole service on a random port: accounts, versioned saves, a ranked match to the end, a disconnect, errors, CORS, `Cache-Control`, sockets closed when their session ends, the session re-checked on `queue`, a server shutdown that must not decide a match |
+| `AccountTest` | password rules, Argon2id and the upgrade of old hashes, recovery codes, forced change, account deletion, usernames (control characters, case), WebSocket origins, headers, request log, summary, database outage (503), a slow database wake, sockets while the database is down, query timeout |
+| `LimitsTest` | per client and per account rate limits, recovery limits, health, unknown token and save write limits, `Retry-After`, `X-Forwarded-For`, socket caps |
 | `MigrationsTest` | upgrading a database made by the first releases without losing data, once-only, concurrent starts, a failing migration |
 | `PasswordPolicyTest` | the length, common and context rules and the range-API client (prefix only, one retry, fail open, timeout) |
 | `CryptoTest` | scrypt and Argon2id test vectors, hash format, the limit on concurrent hashes, recovery codes |
@@ -56,6 +56,9 @@ Without Java installed, run the tests in the Maven image (PowerShell, from this 
 | `BREACH_CHECK` | `on` | `off`, `false` or `0` switches the breached-password check off (no outgoing request is made) |
 | `BREACH_CHECK_URL` | `https://api.pwnedpasswords.com/range/` | the range API; only for tests or a mirror |
 | `AUTH_LIMIT_PER_MINUTE` | `12` | requests per client per minute that check or set a password |
+| `HEALTH_LIMIT_PER_MINUTE` | `60` | `GET /api/health` requests per client address per minute (it runs a database query) |
+| `BAD_TOKEN_LIMIT_PER_MINUTE` | `120` | requests per client address per minute that carry a bearer token the database does not know |
+| `SAVE_LIMIT_PER_MINUTE` | `120` | `PUT /api/save` requests per account per minute |
 | `WS_MAX_SOCKETS` | `400` | open WebSockets in total |
 | `WS_MAX_SOCKETS_PER_CLIENT` | `20` | open WebSockets per client address |
 | `WS_MAX_SOCKETS_PER_ACCOUNT` | `3` | open authenticated WebSockets per account |
@@ -65,8 +68,8 @@ Fixed in the code or in `application.properties` (change them there):
 
 | Setting | Value |
 | --- | --- |
-| database pool | 5 connections, 2.5 s to get one (`Config.POOL_TIMEOUT_MS`) |
-| database connect, login and socket timeout | 3 s, 3 s, 10 s |
+| database pool | 5 connections, 9 s to get one (`Config.POOL_TIMEOUT_MS`) |
+| database connect, login and socket timeout | 8 s, 8 s, 10 s |
 | database query timeout | 5 s (`spring.jdbc.template.query-timeout`) |
 | HTTP connection read timeout, keep-alive | 10 s, 15 s |
 | WebSocket | 4096 byte messages, idle timeout 2 minutes (the client pings every 2 s), 5 s to authenticate, send timeout about 20 s |
@@ -109,13 +112,26 @@ Routes (errors are `{"error": "...", "code": "..."}`):
 | `POST /api/auth/password` `{currentPassword, newPassword}` | returns `{token}`; every older session is revoked; wrong current password is `403` code `wrong_password` |
 | `POST /api/auth/recover` `{username, recoveryCode, newPassword}` | returns `{token, user, recoveryCode}` (a new code); revokes all sessions; wrong user or code is `401` code `invalid_recovery` (the same answer for both) |
 | `POST /api/auth/recovery-code` `{password}` | returns `{recoveryCode}`, replacing any earlier code |
+| `POST /api/auth/logout` | `204`, ends this session |
 | `POST /api/auth/logout-all` | `204`, ends every session of the account |
 | `DELETE /api/account` `{password}` | `204`, deletes the account (below) |
 | `GET /api/live` | `200` without touching the database |
-| `GET /api/health` | `200` after a `SELECT 1`; `503` when the database does not answer |
+| `GET /api/health` | `200` after a `SELECT 1`; `503` when the database does not answer; `429` past 60 a minute per client address |
 
 A wrong password for a signed-in user (change, new code, delete) is `403`, not `401`, because the session itself is fine.
-`429` code `rate_limited` is a rate limit answer.
+`429` code `rate_limited` is a rate limit answer; every one carries a `Retry-After` header (seconds, readable from a
+browser page through `Access-Control-Expose-Headers`). Every answer carries `Cache-Control: no-store`.
+
+A username that contains a control character (NUL and the rest of U+0000 to U+001F and U+007F to U+009F) cannot exist:
+sign in and recovery answer it like any unknown name (`401`), registration with it is `400`. A new username that matches
+an existing one ignoring case (`Pilot` and `pilot`) is refused with `409`, also when two such registrations arrive at
+once (they wait for each other on an advisory lock). There is no unique index on the lower-case name, so duplicates
+made by older releases keep working; sign in still matches the name exactly.
+
+Ending a session closes its WebSockets with 4001 (an unfinished match is forfeited like any disconnect): logout closes
+the sockets of that session, logout-all, a password change and a recovery close every socket of the account. A socket
+re-checks its session whenever it sends `queue` (one query), because `scripts/force-password-change.sql` runs outside
+the server: a session that is gone closes it with 4001, a forced password change with 4003.
 
 ### Forced password change after a compromise
 
@@ -157,10 +173,22 @@ logs and backups are outside the app's reach.
   password checks in 15 minutes locks sign in, change, new code and delete for that account; 5 failed recoveries in an
   hour lock recovery for it. This also means someone who knows a username can lock that account out for up to 15
   minutes; that is the usual price of an account limit.
+- Requests with a bearer token the database does not know (expired, signed out, made up): 120 a minute per client
+  address, counted before the lookup, so a flood of them stops costing queries. While an address is over it, requests
+  from it with a good token are answered `429` too; requests with no token at all are not counted. `GET /api/health`
+  (a database query): 60 a minute per client address. `/api/live` is not limited.
+- Cloud save writes (`PUT /api/save`): 120 a minute per account, not per address, so players at one school do not
+  share it. Reads are not limited.
+- The counters behind these limits (client addresses, lower-cased usernames, account ids) live in server memory only,
+  never in the database. A counter whose window has ended is removed by a sweep that runs when a request reaches that
+  counter's limiter, at most once per window length, so it is gone within two window lengths of its last use while
+  requests keep coming; otherwise at the next request or at a restart. Each limiter also holds at most 20,000 keys
+  (expired ones are dropped first, then all). Tested in `LimitsUnitTest`.
 - WebSockets: 400 in total, 20 per client address, 3 per account. A socket over the total or client cap is closed at
   once with 1013; one over the account cap gets `{"type":"error","code":"too_many_connections"}` and is closed with 1008.
 - Time: a connection may be silent for 10 s while the request is read, idle keep-alive connections close after 15 s,
-  a WebSocket must authenticate within 5 s and is closed after 2 minutes without any message. The time to read a body is
+  a WebSocket must authenticate within 5 s (the timer does not close a socket whose authentication is waiting for the
+  database) and is closed after 2 minutes without any message. The time to read a body is
   bounded per read, not as a whole: a sender that drips one byte every few seconds is limited by the 128 KB body cap,
   not by a total deadline.
 - Messages: at most 60 a second per socket after a burst of 200, as before.
@@ -177,8 +205,15 @@ proxies, otherwise every client would share one address and one limit.
 
 ## Database timeouts and outages
 
-A request that needs the database waits at most 2.5 s for a pooled connection (connect 3 s, query 5 s, socket 10 s),
-then answers `503 {"error": ..., "code": "db_unavailable"}` with `Retry-After: 5`. `/api/live` keeps answering `200`.
+A request that needs the database waits at most 9 s for a pooled connection (connect and login 8 s, query 5 s, socket
+10 s), then answers `503 {"error": ..., "code": "db_unavailable"}` with `Retry-After: 5`. The 9 s are for a free Neon
+database that suspended after 5 idle minutes and takes several seconds to wake: the first request after a pause waits
+for it instead of failing. A real outage fails after the same 9 s. `/api/live` keeps answering `200`.
+
+A WebSocket whose `authenticate` (or `queue`) finds the database unavailable gets
+`{"type":"error","code":"db_unavailable","message":"The server could not reach its database. Try again shortly."}`; after
+`authenticate` the socket is then closed with **1013** ("try again later", the code also used when the server is
+full), after `queue` it stays open.
 Retries: reads that are safe to repeat (sign-in lookups, saves, stats, leaderboard, `/api/health`) are retried **once**
 after 250 ms, but only when the first attempt failed at once (a stale connection); a wait that already used the pool
 timeout is not repeated. Writes are never retried. At startup the migrations are retried up to 8 times with doubling

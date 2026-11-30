@@ -614,25 +614,175 @@ class AccountTest {
         try {
             // the process is up, the database is not
             assertEquals(200, call("GET", "/api/live", null, null).status());
-            for (String path : List.of("/api/health", "/api/me", "/api/save")) {
-                long started = System.nanoTime();
-                Reply down = call("GET", path, token, null);
-                long millis = (System.nanoTime() - started) / 1_000_000;
-                assertEquals(503, down.status(), path);
-                assertEquals("db_unavailable", down.code(), path);
-                assertEquals("5", down.headers().firstValue("retry-after").orElse(null));
-                assertTrue(millis < 6000, path + " took " + millis + " ms");
-                System.out.println("outage " + path + " -> 503 after " + millis + " ms");
-            }
+            // the first request waits the full time a new connection gets (about 9 s), no longer
             long started = System.nanoTime();
+            Reply first = call("GET", "/api/health", token, null);
+            long firstMillis = (System.nanoTime() - started) / 1_000_000;
+            assertEquals(503, first.status());
+            assertEquals("db_unavailable", first.code());
+            assertEquals("5", first.headers().firstValue("retry-after").orElse(null));
+            assertTrue(firstMillis >= Config.POOL_TIMEOUT_MS - 500 && firstMillis < Config.POOL_TIMEOUT_MS + 3000, "/api/health took " + firstMillis + " ms");
+            System.out.println("outage /api/health -> 503 after " + firstMillis + " ms");
+            // a read with a session, and a sign-in (a write path): the same answer
+            started = System.nanoTime();
+            Reply me = call("GET", "/api/me", token, null);
+            assertEquals(503, me.status());
+            assertEquals("db_unavailable", me.code());
+            assertEquals("5", me.headers().firstValue("retry-after").orElse(null));
             assertEquals(503, login(name, PASSWORD).status());
-            assertEquals(503, register("outage2_" + suffix(), PASSWORD).status());
-            assertTrue((System.nanoTime() - started) / 1_000_000 < 10000);
+            long millis = (System.nanoTime() - started) / 1_000_000;
+            assertTrue(millis < 2 * (Config.POOL_TIMEOUT_MS + 3000), "two more requests took " + millis + " ms");
+            System.out.println("outage /api/me and login -> 503 after " + millis + " ms together");
         } finally {
             for (java.sql.Connection connection : held) connection.close();
         }
         assertEquals(200, call("GET", "/api/health", null, null).status());
         assertEquals(200, call("GET", "/api/me", token, null).status());
+    }
+
+    /** Holds every pooled connection, as a database that is still waking up (or down) would. */
+    private List<Connection> holdAllConnections() throws Exception {
+        List<Connection> held = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) held.add(dataSource.getConnection());
+        return held;
+    }
+
+    private static void release(List<Connection> held) throws Exception {
+        for (Connection connection : held) connection.close();
+    }
+
+    @Test
+    void aSlowDatabaseWakeIsWaitedForInsteadOfFailingAfterTwoAndAHalfSeconds() throws Exception {
+        assertEquals(Config.POOL_TIMEOUT_MS, dataSource.getConnectionTimeout());
+        assertTrue(Config.POOL_TIMEOUT_MS >= 8000 && Config.POOL_TIMEOUT_MS <= 10000, "about 8 to 10 s overall");
+        String token = register("wake_" + suffix(), PASSWORD).json().get("token").asText();
+        List<Connection> held = holdAllConnections();
+        CompletableFuture<Reply> pending = CompletableFuture.supplyAsync(() -> {
+            try {
+                return call("GET", "/api/me", token, null);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            // longer than the old 2.5 s wait, shorter than the new one
+            Thread.sleep(4000);
+            assertFalse(pending.isDone(), "still waiting for a connection");
+        } finally {
+            release(held);
+        }
+        assertEquals(200, pending.get(15, TimeUnit.SECONDS).status());
+    }
+
+    @Test
+    void aSocketThatAuthenticatesWhileTheDatabaseIsDownGetsATryAgainErrorAndAClose() throws Exception {
+        String token = register("wsdown_" + suffix(), PASSWORD).json().get("token").asText();
+        ServerTest.Socket socket = ServerTest.Socket.connect(port);
+        List<Connection> held = holdAllConnections();
+        try {
+            long started = System.nanoTime();
+            socket.send(Map.of("type", "authenticate", "token", token));
+            JsonNode error = socket.await("error", 30_000);
+            long millis = (System.nanoTime() - started) / 1_000_000;
+            assertEquals("db_unavailable", error.get("code").asText());
+            assertTrue(error.get("message").asText().contains("Try again"), error.toString());
+            // 1013 "try again later"; not the 5 s authentication timeout (4001) and not silence
+            assertEquals(1013, socket.closeCode.get(10, TimeUnit.SECONDS));
+            assertTrue(millis > 5000, "the answer came after the old authentication timeout: " + millis + " ms");
+            System.out.println("socket authentication with the database down -> db_unavailable and close 1013 after " + millis + " ms");
+        } finally {
+            release(held);
+            socket.close(1000, "done");
+        }
+    }
+
+    @Test
+    void aSocketWhoseAuthenticationWaitsForASlowWakeIsNotClosedByTheFiveSecondTimer() throws Exception {
+        String token = register("wswake_" + suffix(), PASSWORD).json().get("token").asText();
+        ServerTest.Socket socket = ServerTest.Socket.connect(port);
+        List<Connection> held = holdAllConnections();
+        try {
+            socket.send(Map.of("type", "authenticate", "token", token));
+            Thread.sleep(6500);
+            assertFalse(socket.closeCode.isDone(), "the 5 s timer must not close a socket that is being authenticated");
+        } finally {
+            release(held);
+        }
+        try {
+            assertEquals("wswake_", socket.await("authenticated", 15_000).get("username").asText().substring(0, 7));
+        } finally {
+            socket.close(1000, "done");
+        }
+    }
+
+    // a NUL (Postgres refuses it in text) or another control character cannot be part of any username
+
+    @Test
+    void aUsernameWithAControlCharacterIsRefusedLikeAnyOtherWrongCredential() throws Exception {
+        // recovery is limited to 10 requests an hour per client, so its case is in LimitsTest
+        Reply unknownLogin = login("nobody_" + suffix(), PASSWORD);
+        for (String name : List.of("bob\u0000", "a\u0000b", "\u0000", "bob\u0007", "bo\u001fb", "bob\u007f", "bob\u0085")) {
+            Reply login = login(name, PASSWORD);
+            assertEquals(401, login.status(), "login " + name.length());
+            assertEquals(unknownLogin.text(), login.text());
+            Reply register = register(name, PASSWORD);
+            assertEquals(400, register.status(), "register " + name.length());
+            assertEquals("Username must be 3-24 letters, numbers, or underscores.", register.error());
+        }
+    }
+
+    // usernames that differ only in case
+
+    @Test
+    void aNewUsernameThatMatchesAnExistingOneIgnoringCaseIsRefused() throws Exception {
+        String name = "MixedCase_" + suffix();
+        assertEquals(200, register(name, PASSWORD).status());
+        for (String variant : List.of(name.toLowerCase(), name.toUpperCase(), "mIXEDcASE_" + name.substring(10))) {
+            Reply taken = register(variant, PASSWORD);
+            assertEquals(409, taken.status(), variant);
+            assertEquals("That username is already taken.", taken.error());
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE lower(username) = ?", Integer.class, name.toLowerCase()));
+        // sign in keeps matching the name exactly
+        assertEquals(200, login(name, PASSWORD).status());
+        assertEquals(401, login(name.toLowerCase(), PASSWORD).status());
+
+        // two registrations that differ only in case, at the same moment: one of them wins
+        String racing = "Racing_" + suffix();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (String variant : List.of(racing, racing.toLowerCase())) {
+                results.add(pool.submit(() -> {
+                    barrier.await();
+                    return register(variant, PASSWORD).status();
+                }));
+            }
+            List<Integer> statuses = List.of(results.get(0).get(30, TimeUnit.SECONDS), results.get(1).get(30, TimeUnit.SECONDS));
+            assertEquals(1, statuses.stream().filter(status -> status == 200).count(), statuses.toString());
+            assertEquals(1, statuses.stream().filter(status -> status == 409).count(), statuses.toString());
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE lower(username) = ?", Integer.class, racing.toLowerCase()));
+    }
+
+    @Test
+    void existingUsernamesThatDifferOnlyInCaseKeepWorking() throws Exception {
+        String base = "Dupe_" + suffix();
+        // what an older release allowed: the rows are written directly, as the database accepts them
+        for (String name : List.of(base, base.toLowerCase())) {
+            jdbc.update("INSERT INTO users (id, username, salt, password_hash, created_at) VALUES (?, ?, '', ?, ?)",
+                Crypto.randomHex(16), name, Crypto.hashPassword(PASSWORD), System.currentTimeMillis());
+        }
+        Reply upper = login(base, PASSWORD);
+        Reply lower = login(base.toLowerCase(), PASSWORD);
+        assertEquals(200, upper.status());
+        assertEquals(200, lower.status());
+        assertNotEquals(upper.json().get("user").get("id").asText(), lower.json().get("user").get("id").asText());
+        // a third spelling is new, but still refused: a name of the same letters exists
+        assertEquals(409, register(base.toUpperCase(), PASSWORD).status());
     }
 
     @Test

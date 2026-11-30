@@ -50,6 +50,8 @@ class Edge extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
         throws ServletException, IOException {
         SECURITY_HEADERS.forEach(response::setHeader);
+        // every answer is about one signed-in user or the live state: no browser or proxy cache may keep it
+        response.setHeader("Cache-Control", "no-store");
 
         String origin = request.getHeader("Origin");
         boolean hasOrigin = origin != null && !origin.isEmpty();
@@ -58,6 +60,8 @@ class Edge extends OncePerRequestFilter {
             response.setHeader("Access-Control-Allow-Origin", origin);
             response.setHeader("Vary", "Origin");
             response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+            // so the page can read how long to wait after a 429 or 503
+            response.setHeader("Access-Control-Expose-Headers", "Retry-After");
             response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         }
         if (request.getMethod().equals("OPTIONS")) {

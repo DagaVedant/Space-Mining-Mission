@@ -94,5 +94,6 @@ function drawOreIcon(id: OreId, cls: string): string {
       if (ch !== '.') rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="${hex(pal[ch])}"/>`;
     }
   });
-  return `<svg class="${cls}" viewBox="0 0 12 ${rows.length}" shape-rendering="crispEdges">${rects}</svg>`;
+  // decorative: whatever shows it carries the ore name as text or as its own accessible name
+  return `<svg class="${cls}" viewBox="0 0 12 ${rows.length}" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
 }

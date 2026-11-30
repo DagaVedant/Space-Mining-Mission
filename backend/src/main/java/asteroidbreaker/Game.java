@@ -1,5 +1,6 @@
 package asteroidbreaker;
 
+import asteroidbreaker.Store.Auth;
 import asteroidbreaker.Store.User;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,6 +29,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.TransientDataAccessException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
@@ -82,8 +86,12 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         double allowance = MESSAGE_BURST;
         long refilledAt = System.nanoTime();
         boolean flooded;
-        // game thread only; user is also read when an account is deleted
+        // game thread only; user and tokenHash are also read when a session ends or an account is deleted
         volatile User user;
+        /** SHA-256 of the session token the socket authenticated with; the token itself is not kept. */
+        volatile String tokenHash;
+        /** An authenticate message is waiting for the database; the 5 second timer must not close the socket then. */
+        volatile boolean authenticating;
         boolean queued;
         boolean ranked;
         long queuedAt;
@@ -210,9 +218,21 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
 
     /** Closes every socket of an account that is being deleted; an unfinished match is forfeited like any disconnect. */
     void disconnectAccount(String userId) {
+        disconnectAccount(userId, 4004, "account-deleted");
+    }
+
+    /** Closes every open socket of an account, for example after all its sessions were revoked (4001). */
+    void disconnectAccount(String userId, int code, String reason) {
         for (Client client : clients) {
             User user = client.user;
-            if (user != null && user.id().equals(userId)) close(client, 4004, "account-deleted");
+            if (user != null && user.id().equals(userId)) close(client, code, reason);
+        }
+    }
+
+    /** Closes the sockets that authenticated with this session (the SHA-256 of its token), after it was revoked (4001). */
+    void disconnectSession(String tokenHash) {
+        for (Client client : clients) {
+            if (tokenHash.equals(client.tokenHash)) close(client, 4001, "session-ended");
         }
     }
 
@@ -246,7 +266,8 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         }
         try {
             client.authTimer = game.schedule(() -> {
-                if (client.user == null) close(client, 4001, "authentication-timeout");
+                // a slow database can hold an authentication for longer than 5 s; that answer closes the socket itself
+                if (client.user == null && !client.authenticating) close(client, 4001, "authentication-timeout");
             }, 5, TimeUnit.SECONDS);
         } catch (RejectedExecutionException e) {
             close(client, 1001, "server-shutdown");
@@ -337,30 +358,38 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
                 close(c, 4001, "authentication-required");
                 return DONE;
             }
-            String tokenText = token.textValue();
-            return CompletableFuture.supplyAsync(() -> store.authForToken(tokenText), db).thenAcceptAsync(auth -> {
+            String hash = Crypto.sha256Hex(token.textValue());
+            c.authenticating = true;
+            return CompletableFuture.supplyAsync(() -> store.authForHash(hash), db).handleAsync((auth, error) -> {
+                c.authenticating = false;
+                if (error != null) {
+                    failed(c, error, true);
+                    return null;
+                }
                 if (auth == null) {
                     send(c, Json.obj("type", "error", "message", "Session expired. Sign in again."));
                     close(c, 4001, "invalid-session");
-                    return;
+                    return null;
                 }
                 if (auth.mustChangePassword()) {
                     send(c, Json.obj("type", "error", "code", "password_change_required",
                         "message", "You need to choose a new password before you continue."));
                     close(c, 4003, "password-change-required");
-                    return;
+                    return null;
                 }
                 User user = auth.user();
                 long open = clients.stream().filter(other -> other != c && other.user != null && other.user.id().equals(user.id())).count();
                 if (open >= settings.maxSocketsPerAccount()) {
                     send(c, Json.obj("type", "error", "code", "too_many_connections", "message", "Too many connections for this account."));
                     close(c, 1008, "too-many-connections");
-                    return;
+                    return null;
                 }
+                c.tokenHash = hash;
                 c.user = user;
                 ScheduledFuture<?> timer = c.authTimer;
                 if (timer != null) timer.cancel(false);
                 send(c, Json.obj("type", "authenticated", "username", user.username()));
+                return null;
             }, game);
         }
 
@@ -375,14 +404,30 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
         if ("queue".equals(type)) {
             if (c.matchId != null || c.queued) return DONE;
             boolean ranked = flag(message, "ranked");
-            if (!ranked) {
-                queueUp(c, false, 0);
-                return DONE;
-            }
             String userId = c.user.id();
-            // the rating is looked up first: the search and enqueue in queueUp must not be split by a wait
-            return CompletableFuture.supplyAsync(() -> store.rating(userId).seasonRating(), db)
-                .thenAcceptAsync(rating -> queueUp(c, true, rating), game);
+            String hash = c.tokenHash;
+            // The session is checked again: the owner's script (scripts/force-password-change.sql) runs outside the
+            // server and cannot close sockets. The rating is looked up in the same wait, because the search and
+            // enqueue in queueUp must not be split by one.
+            return CompletableFuture.supplyAsync(() -> {
+                Auth auth = store.authForHash(hash);
+                boolean allowed = auth != null && !auth.mustChangePassword();
+                return new QueueCheck(auth, allowed && ranked ? store.rating(userId).seasonRating() : 0);
+            }, db).handleAsync((check, error) -> {
+                if (error != null) {
+                    failed(c, error, false);
+                } else if (check.auth() == null) {
+                    send(c, Json.obj("type", "error", "message", "Session expired. Sign in again."));
+                    close(c, 4001, "invalid-session");
+                } else if (check.auth().mustChangePassword()) {
+                    send(c, Json.obj("type", "error", "code", "password_change_required",
+                        "message", "You need to choose a new password before you continue."));
+                    close(c, 4003, "password-change-required");
+                } else {
+                    queueUp(c, ranked, check.rating());
+                }
+                return null;
+            }, game);
         }
 
         if ("leave-queue".equals(type)) {
@@ -402,6 +447,30 @@ class Game extends AbstractWebSocketHandler implements WebSocketConfigurer {
             player.input = new Input(ax, ay, Math.atan2(Math.sin(aim), Math.cos(aim)), flag(message, "fire"), flag(message, "boost"));
         }
         return DONE;
+    }
+
+    /** What the database said about a socket that wants to queue: its session as it is now, and its rating if ranked. */
+    private record QueueCheck(Auth auth, int rating) {}
+
+    /**
+     * A database call for a socket failed. When the database is unavailable the client gets an error with code
+     * db_unavailable (and, with close, the socket closes with 1013 "try again later"), instead of silence. Anything
+     * else is reported and answered with a plain error (close code 1011).
+     */
+    private void failed(Client c, Throwable error, boolean close) {
+        Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+        if (cause instanceof CannotCreateTransactionException || cause instanceof DataAccessResourceFailureException
+            || cause instanceof TransientDataAccessException) {
+            metrics.error();
+            log.warn("Database unavailable for a socket: {}", cause.getClass().getSimpleName());
+            send(c, Json.obj("type", "error", "code", "db_unavailable",
+                "message", "The server could not reach its database. Try again shortly."));
+            if (close) close(c, 1013, "database-unavailable");
+            return;
+        }
+        report(error);
+        send(c, Json.obj("type", "error", "message", "Something went wrong on the server. Try again."));
+        if (close) close(c, 1011, "server-error");
     }
 
     private void queueUp(Client c, boolean ranked, int rating) {

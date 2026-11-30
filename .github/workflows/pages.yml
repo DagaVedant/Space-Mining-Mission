@@ -81,9 +81,15 @@ jobs:
       - name: Build and test
         run: mvn -B -ntp package
         working-directory: backend
+      # the image Render builds from backend/Dockerfile (rootDir backend): a broken Dockerfile fails here, not on deploy
+      - name: Build the Docker image
+        run: docker build -t asteroid-breaker-backend:ci .
+        working-directory: backend
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Test the smoke check
+        run: node --test scripts/smoke.test.mjs
       - name: Start the built backend
         working-directory: backend
         env:

@@ -27,15 +27,22 @@ class Errors {
     static final class Failure extends RuntimeException {
         final int status;
         final String code;
+        /** Seconds for a Retry-After header; 0 sends none (a 503 always gets one, see retryable). */
+        final int retryAfter;
 
         Failure(int status, String message) {
-            this(status, message, null);
+            this(status, message, null, 0);
         }
 
         Failure(int status, String message, String code) {
+            this(status, message, code, 0);
+        }
+
+        Failure(int status, String message, String code, int retryAfter) {
             super(message, null, false, false);
             this.status = status;
             this.code = code;
+            this.retryAfter = retryAfter;
         }
     }
 
@@ -43,7 +50,9 @@ class Errors {
     ResponseEntity<String> failure(Failure e) {
         var body = Json.obj("error", e.getMessage());
         if (e.code != null) body.put("code", e.code);
-        return retryable(Json.entity(e.status, body), e.status);
+        ResponseEntity<String> response = retryable(Json.entity(e.status, body), e.status);
+        if (e.retryAfter <= 0 || e.status == 503) return response;
+        return ResponseEntity.status(e.status).headers(response.getHeaders()).header("Retry-After", String.valueOf(e.retryAfter)).body(response.getBody());
     }
 
     /** Express answers a known path with the wrong method as an unknown route. */

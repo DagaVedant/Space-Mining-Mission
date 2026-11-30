@@ -9,6 +9,8 @@ import { loadSettings, type GameSettings } from '../settings';
 import { session } from '../session';
 import { mountTouchControls, type TouchControls } from '../touch';
 
+const DATABASE_DOWN = 'The server could not reach its database.';
+
 interface RemotePlayer {
   id: string;
   name: string;
@@ -70,6 +72,8 @@ export class PvpScene extends Phaser.Scene {
   private pingTimer: Phaser.Time.TimerEvent | null = null;
   private reconnectTimer: Phaser.Time.TimerEvent | null = null;
   private reconnects = new ReconnectBudget();
+  /** true once the server has answered this socket's authentication */
+  private authenticated = false;
   private keyboardAim = 0;
   private aimSource: AimSource = 'pointer';
 
@@ -193,35 +197,55 @@ export class PvpScene extends Phaser.Scene {
       return;
     }
     const socket = this.socket;
+    this.authenticated = false;
+    // a socket this scene has let go of (retrying) may still deliver messages: they are not ours any more
     socket.addEventListener('open', () => {
+      if (this.socket !== socket) return;
       this.connection.setText('Connected · measuring ping').setColor('#80cf88');
       this.send({ type: 'authenticate', token });
-      this.pingTimer?.remove(false);
-      this.pingTimer = this.time.addEvent({
-        delay: 2000,
-        loop: true,
-        callback: () => this.send({ type: 'ping', sentAt: performance.now() }),
-      });
     });
-    socket.addEventListener('message', (event) => this.onMessage(String(event.data)));
+    socket.addEventListener('message', (event) => {
+      if (this.socket === socket) this.onMessage(String(event.data));
+    });
     socket.addEventListener('error', () => {
       if (this.socket === socket) this.connection.setText('Connection error').setColor('#ff8277');
     });
     socket.addEventListener('close', (event) => {
-      if (this.socket === socket && !this.ended && event.code !== 1000) this.scheduleReconnect('Disconnected from the PvP server.');
+      if (this.socket !== socket || this.ended || event.code === 1000) return;
+      // 1013 with this reason: the server is up but its database is not (a slow wake or an outage)
+      if (event.reason === 'database-unavailable' && !this.authenticated) this.databaseDown();
+      else this.scheduleReconnect('Disconnected from the PvP server.');
     });
   }
 
-  private scheduleReconnect(reason: string): void {
+  /**
+   * The server answered the authentication with "database unavailable". It is usually a database that is
+   * still waking up, so this tries again on the same budget as a lost connection and then gives up with a
+   * message and the way back, instead of waiting on a search that never starts.
+   */
+  private databaseDown(): void {
+    const old = this.socket;
+    this.socket = null;
+    old?.close(1000, 'retry');
+    this.scheduleReconnect(DATABASE_DOWN, `${DATABASE_DOWN} Try again in a minute.`);
+  }
+
+  private reconnectPending(): boolean {
+    return this.reconnectTimer !== null;
+  }
+
+  private scheduleReconnect(reason: string, giveUp = `${reason} The server could not be reached.`): void {
+    // the error message and the close that follows it both land here: one attempt, not two
+    if (this.reconnectPending()) return;
     this.pingTimer?.remove(false);
     this.pingTimer = null;
     const wait = this.reconnects.take();
     if (wait === null) {
-      this.fail(`${reason} The server could not be reached.`);
+      this.fail(giveUp);
       return;
     }
     this.connection.setText(`Reconnecting in ${Math.round(wait / 1000)}s...`).setColor('#f0ce72');
-    this.status.setText(`${reason} Reconnecting, attempt ${this.reconnects.attempt} of ${MAX_RECONNECTS}.`);
+    this.status.setText(`${reason} Reconnecting, attempt ${this.reconnects.attempt} of ${MAX_RECONNECTS} - Esc: return`);
     this.clearMatch();
     this.reconnectTimer?.remove(false);
     this.reconnectTimer = this.time.delayedCall(wait, () => {
@@ -281,6 +305,15 @@ export class PvpScene extends Phaser.Scene {
     if (message.type === 'authenticated') {
       // the server accepted this socket and the token; an open socket alone proves nothing
       this.reconnects.reset();
+      this.authenticated = true;
+      // pings wait for this: the server answers messages in order, and one sent before the
+      // authentication has finished is refused as "Authenticate before joining a match."
+      this.pingTimer?.remove(false);
+      this.pingTimer = this.time.addEvent({
+        delay: 2000,
+        loop: true,
+        callback: () => this.send({ type: 'ping', sentAt: performance.now() }),
+      });
       this.status.setText(`Signed in as ${message.username ?? 'pilot'} · finding an opponent...`);
       this.send({ type: 'queue', ranked: session.pvpRanked });
     } else if (message.type === 'queued') {
@@ -333,6 +366,12 @@ export class PvpScene extends Phaser.Scene {
       );
       this.bindEndKeys(this.rematch);
     } else if (message.type === 'error') {
+      if (message.code === 'db_unavailable') {
+        // before the sign-in finished: try again on the reconnect budget; while searching: stop and say so
+        if (this.authenticated) this.fail(`${DATABASE_DOWN} Try again shortly.`);
+        else this.databaseDown();
+        return;
+      }
       this.fail(
         message.code === 'password_change_required'
           ? 'Password change required before joining PvP.'

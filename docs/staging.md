@@ -27,6 +27,7 @@ Provide a safe place to validate backend and frontend changes together before pr
 
 - `ALLOWED_ORIGINS`: staging frontend URL.
 - `DATABASE_URL`: staging database URL.
+- `KEEP_AWAKE`: `off`. **Required.** The server requests its own `/api/live` every 2 minutes so Render's free plan never puts it to sleep, which keeps it running about 744 hours a month. A Render workspace has 750 free instance hours a month, so two always-on free services (production and staging) use about 1488 and both get suspended until the month ends. With `KEEP_AWAKE=off` staging sleeps after 15 idle minutes like any free service and the first request wakes it (about 2 minutes, see the README).
 - Service name suggestion: `asteroid-breaker-api-staging`.
 
 ### Database

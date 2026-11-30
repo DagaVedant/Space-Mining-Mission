@@ -386,6 +386,121 @@ class ServerTest {
         assertEquals(1008, socket.closeCode.get(5, TimeUnit.SECONDS));
     }
 
+    @Test
+    void signingOutClosesTheSocketsOfThatSessionOnly() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 7);
+        Account account = register("out_" + suffix);
+        String other = call("POST", "/api/auth/login", null, Map.of("username", account.username(), "password", PASSWORD)).json().get("token").asText();
+        Socket first = Socket.connect(port);
+        Socket second = Socket.connect(port);
+        try {
+            first.authenticate(account.token());
+            second.authenticate(other);
+            assertEquals(204, call("POST", "/api/auth/logout", account.token(), null).status());
+            assertEquals(4001, first.closeCode.get(10, TimeUnit.SECONDS));
+
+            // the other session is still signed in
+            second.send(Map.of("type", "ping", "sentAt", 1));
+            second.await("pong");
+            assertFalse(second.closeCode.isDone());
+            assertEquals(204, call("POST", "/api/auth/logout-all", other, null).status());
+            assertEquals(4001, second.closeCode.get(10, TimeUnit.SECONDS));
+        } finally {
+            first.close(1000, "done");
+            second.close(1000, "done");
+        }
+    }
+
+    @Test
+    void changingThePasswordOrRecoveringTheAccountClosesItsSockets() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 7);
+        JsonNode registered = call("POST", "/api/auth/register", null, Map.of("username", "pw_" + suffix, "password", PASSWORD, "accepted", true)).json();
+        String token = registered.get("token").asText();
+        String recoveryCode = registered.get("recoveryCode").asText();
+        Socket changing = Socket.connect(port);
+        Socket recovering = Socket.connect(port);
+        try {
+            changing.authenticate(token);
+            Reply changed = call("POST", "/api/auth/password", token, Map.of("currentPassword", PASSWORD, "newPassword", "a-brand-new-password"));
+            assertEquals(200, changed.status());
+            assertEquals(4001, changing.closeCode.get(10, TimeUnit.SECONDS));
+
+            recovering.authenticate(changed.json().get("token").asText());
+            Reply recovered = call("POST", "/api/auth/recover", null,
+                Map.of("username", "pw_" + suffix, "recoveryCode", recoveryCode, "newPassword", "yet-another-password"));
+            assertEquals(200, recovered.status());
+            assertEquals(4001, recovering.closeCode.get(10, TimeUnit.SECONDS));
+        } finally {
+            changing.close(1000, "done");
+            recovering.close(1000, "done");
+        }
+    }
+
+    @Test
+    void signingOutForfeitsAnUnfinishedMatch() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 7);
+        Account leaver = seed("leave_a_" + suffix);
+        Account stayer = seed("leave_b_" + suffix);
+        Socket one = Socket.connect(port);
+        Socket two = Socket.connect(port);
+        try {
+            one.authenticate(leaver.token());
+            two.authenticate(stayer.token());
+            one.send(Map.of("type", "queue"));
+            one.await("queued");
+            two.send(Map.of("type", "queue"));
+            one.await("match-found");
+            two.await("match-found");
+
+            assertEquals(204, call("POST", "/api/auth/logout", leaver.token(), null).status());
+            assertEquals(4001, one.closeCode.get(10, TimeUnit.SECONDS));
+            JsonNode ended = two.await("match-ended");
+            assertEquals("opponent-disconnected", ended.get("reason").asText());
+            assertEquals(stayer.id(), ended.get("winner").asText());
+        } finally {
+            one.close(1000, "done");
+            two.close(1000, "done");
+        }
+        assertEquals(1, store.stats(stayer.id()).wins());
+        assertEquals(1, store.stats(leaver.id()).losses());
+    }
+
+    /** scripts/force-password-change.sql runs in the database, outside the server: the next queue message finds out. */
+    @Test
+    void queueingChecksTheSessionAgain() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 7);
+        Account revoked = seed("recheck_a_" + suffix);
+        Account forced = seed("recheck_b_" + suffix);
+        Account fine = seed("recheck_c_" + suffix);
+        Socket gone = Socket.connect(port);
+        Socket mustChange = Socket.connect(port);
+        Socket stays = Socket.connect(port);
+        try {
+            gone.authenticate(revoked.token());
+            mustChange.authenticate(forced.token());
+            stays.authenticate(fine.token());
+
+            jdbc.update("DELETE FROM sessions WHERE user_id = ?", revoked.id());
+            gone.send(Map.of("type", "queue", "ranked", true));
+            assertEquals("Session expired. Sign in again.", gone.await("error").get("message").asText());
+            assertEquals(4001, gone.closeCode.get(10, TimeUnit.SECONDS));
+
+            jdbc.update("UPDATE users SET must_change_password = TRUE WHERE id = ?", forced.id());
+            mustChange.send(Map.of("type", "queue"));
+            assertEquals("password_change_required", mustChange.await("error").get("code").asText());
+            assertEquals(4003, mustChange.closeCode.get(10, TimeUnit.SECONDS));
+
+            // an intact session queues as before, ranked or not
+            stays.send(Map.of("type", "queue", "ranked", true));
+            assertTrue(stays.await("queued").get("ranked").asBoolean());
+            assertFalse(stays.closeCode.isDone());
+        } finally {
+            gone.close(1000, "done");
+            mustChange.close(1000, "done");
+            stays.close(1000, "done");
+        }
+    }
+
     private Reply putSave(Account account, Object save, int revision) throws Exception {
         return call("PUT", "/api/save", account.token(), Map.of("save", save, "revision", revision));
     }
@@ -427,8 +542,15 @@ class ServerTest {
         assertFalse(health.headers().firstValue("x-powered-by").isPresent());
         assertFalse(health.headers().firstValue("access-control-allow-origin").isPresent());
 
+        // no answer may be cached: success, errors and the preflight alike
+        for (Reply reply : List.of(health, anonymous, missing, call("GET", "/api/live", null, null),
+            call("GET", "/api/me", account.token(), null), call("OPTIONS", "/api/save", null, null))) {
+            assertEquals("no-store", reply.headers().firstValue("cache-control").orElse(null), reply.status() + " " + reply.text());
+        }
+
         Reply allowed = call("OPTIONS", "/api/save", null, null, "Origin", "http://localhost:5173");
         assertEquals(204, allowed.status());
+        assertEquals("Retry-After", allowed.headers().firstValue("access-control-expose-headers").orElse(null));
         assertEquals("http://localhost:5173", allowed.headers().firstValue("access-control-allow-origin").orElse(null));
         assertEquals("Authorization, Content-Type", allowed.headers().firstValue("access-control-allow-headers").orElse(null));
         assertEquals("GET, POST, PUT, DELETE, OPTIONS", allowed.headers().firstValue("access-control-allow-methods").orElse(null));

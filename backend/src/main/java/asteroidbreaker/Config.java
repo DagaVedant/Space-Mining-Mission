@@ -11,10 +11,12 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @Configuration
 @EnableWebSocket
 class Config {
-    // A database outage has to fail in a few seconds, not hang a request. A query that is still running after
-    // 5 s is cancelled (spring.jdbc.template.query-timeout); the socket timeout is the backstop above it.
-    static final int POOL_TIMEOUT_MS = 2500;
-    static final int CONNECT_TIMEOUT_SECONDS = 3;
+    // A new connection gets about 9 s overall: the free Neon database suspends after 5 idle minutes and takes several
+    // seconds to wake, and a request that waits for that is better than one that fails. A real outage still fails
+    // after the same 9 s, not later. A query that is still running after 5 s is cancelled
+    // (spring.jdbc.template.query-timeout); the socket timeout is the backstop above it.
+    static final int POOL_TIMEOUT_MS = 9000;
+    static final int CONNECT_TIMEOUT_SECONDS = 8;
     static final int SOCKET_TIMEOUT_SECONDS = 10;
 
     @Bean

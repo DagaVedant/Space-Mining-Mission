@@ -8,11 +8,18 @@
 // A URL that is not set is skipped and the output says so. When there is nothing to check at all, it prints a
 // GitHub warning annotation and exits 0 (an unset optional setting is not a failure, but it is never silent).
 // A URL that is set and does not answer fails with exit code 1.
+//
+// The API: Render restarts the server after a deploy and that takes 105 to 130 seconds, during which the proxy
+// answers 502, 503 or 504 or the connection fails. Those mean "still starting": the check polls every 5 seconds for up
+// to 5 minutes. Anything else that is wrong fails at once: a 404 or other error status, or a 200 that is not
+// {"ok":true}.
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-// The free API server sleeps when idle and needs about a minute to wake: wait for it instead of failing at once.
-const API_TIMEOUT_MS = 90_000;
+const API_DEADLINE_MS = 5 * 60_000;
+const API_REQUEST_TIMEOUT_MS = 20_000;
+const API_POLL_MS = 5_000;
+const STARTING_STATUSES = new Set([502, 503, 504]);
 const SITE_TIMEOUT_MS = 20_000;
 const ATTEMPTS = 3;
 const PAUSE_MS = 5_000;
@@ -75,17 +82,64 @@ async function checkSite(url) {
   console.log(`site ok: ${url}`);
 }
 
-async function checkApi(url) {
-  await withRetries(`API ${url}`, async () => {
-    const response = await fetchOnce(url, API_TIMEOUT_MS);
-    let body;
+/** A problem that retrying cannot fix. */
+class Fatal extends Error {}
+
+/**
+ * Polls the API address until it answers {"ok":true}. A 502, 503 or 504 and a connection error or timeout count as
+ * "still starting" and are tried again until the deadline; every other problem throws at once. The options exist so
+ * a test can pass a fake fetch and clock. Returns the number of attempts it took.
+ */
+export async function waitForApi(url, options = {}) {
+  const {
+    fetchImpl = fetch,
+    sleepImpl = sleep,
+    now = Date.now,
+    deadlineMs = API_DEADLINE_MS,
+    requestTimeoutMs = API_REQUEST_TIMEOUT_MS,
+    pauseMs = API_POLL_MS,
+    log = console.log,
+  } = options;
+  const deadline = now() + deadlineMs;
+  for (let attempt = 1; ; attempt++) {
+    let starting;
     try {
-      body = await response.json();
-    } catch {
-      throw new Error("the response is not JSON");
+      const response = await fetchImpl(url, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(requestTimeoutMs),
+        headers: { "user-agent": "asteroid-breaker-smoke/1.0", accept: "application/json" },
+      });
+      if (STARTING_STATUSES.has(response.status)) {
+        starting = `HTTP ${response.status}`;
+      } else {
+        if (!response.ok) throw new Fatal(`answered HTTP ${response.status}`);
+        let body;
+        try {
+          body = await response.json();
+        } catch {
+          throw new Fatal("the response is not JSON");
+        }
+        if (body?.ok !== true) throw new Fatal(`unexpected answer: ${JSON.stringify(body).slice(0, 100)}`);
+        return attempt;
+      }
+    } catch (error) {
+      if (error instanceof Fatal) throw error;
+      starting = `no answer (${error?.cause?.code ?? error?.name ?? error?.message})`;
     }
-    if (body?.ok !== true) throw new Error(`unexpected answer: ${JSON.stringify(body).slice(0, 100)}`);
-  });
+    if (now() + pauseMs > deadline) {
+      throw new Error(`no answer within ${Math.round(deadlineMs / 1000)} s, last: ${starting}`);
+    }
+    log(`API ${url}: attempt ${attempt}: ${starting}; the server may still be starting, trying again in ${pauseMs / 1000} s`);
+    await sleepImpl(pauseMs);
+  }
+}
+
+async function checkApi(url) {
+  try {
+    await waitForApi(url);
+  } catch (error) {
+    throw new Error(`API ${url} is not healthy: ${error.message}`);
+  }
   console.log(`API ok: ${url}`);
 }
 
