@@ -33,15 +33,24 @@ Extracting turns the run's earnings into Claims; losing the ship banks only 40%.
 
 ## Development
 
-```
+```sh
 cd frontend
 npm install
 npm run dev
-npm test
-npm run build
 ```
 
-Stack: Phaser 3, TypeScript, Vite, Vitest. Asteroids, hazards, effects and environments are drawn procedurally; the four original player-ship skins are crisp-edged SVG assets. All sound is synthesized. Pushing to `main` deploys to GitHub Pages.
+Open the local URL printed by Vite. The frontend runs on its own without a backend; account and cloud-save features become available when `VITE_API_URL` points to the backend.
+
+Before opening a pull request, run:
+
+```sh
+cd frontend
+npm run check
+```
+
+This runs ESLint, Vitest, and the production build. For backend setup and test commands, see [`backend/README.md`](backend/README.md).
+
+Stack: Phaser 3, TypeScript, Vite, Vitest. Asteroids, hazards, effects and environments are drawn procedurally; player ship skins are crisp-edged SVG assets. All sound is synthesized. Pushing to `main` deploys to GitHub Pages.
 
 ## Backend
 
