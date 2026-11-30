@@ -4,6 +4,10 @@ import { createMarket, stepMarket } from '../src/market';
 import {
   addEarnings,
   buyUpgrade,
+  CAMPAIGN_SHIPS,
+  campaignOver,
+  loseShip,
+  restartCampaign,
   campaignObjectiveComplete,
   campaignRequirementsMet,
   canBuyUpgrade,
@@ -256,5 +260,40 @@ describe('save', () => {
     expect(save?.objectiveProgress[0]).toBe(0);
     expect(localStore.has('rockbreaker-save-v2')).toBe(true);
     expect(localStore.has('rockbreaker-save-v1')).toBe(false);
+  });
+});
+
+describe('campaign ship limit', () => {
+  it('ends the campaign on the third lost ship and not before', () => {
+    const save = newSave();
+    expect(save.ships).toBe(CAMPAIGN_SHIPS);
+    expect(loseShip(save)).toBe(2);
+    expect(loseShip(save)).toBe(1);
+    expect(campaignOver(save)).toBe(false);
+    expect(loseShip(save)).toBe(0);
+    expect(campaignOver(save)).toBe(true);
+    expect(loseShip(save)).toBe(0);
+  });
+
+  it('stops counting once the campaign is won', () => {
+    const save = { ...newSave(), won: true, ships: 1 };
+    expect(loseShip(save)).toBe(1);
+    expect(campaignOver(save)).toBe(false);
+  });
+
+  it('repairs missing or impossible ship counts and keeps a finished campaign finished', () => {
+    const base = newSave();
+    expect(normalizeSave({ ...base, ships: undefined })?.ships).toBe(3);
+    expect(normalizeSave({ ...base, ships: 1.5 })?.ships).toBe(3);
+    expect(normalizeSave({ ...base, ships: 99 })?.ships).toBe(3);
+    expect(normalizeSave({ ...base, ships: -2 })?.ships).toBe(0);
+    expect(normalizeSave({ ...base, ships: 0 })?.ships).toBe(0);
+  });
+
+  it('restarts with fresh progress but keeps the company', () => {
+    const old = { ...newSave(), money: 9000, sector: 3, ships: 0 };
+    const fresh = restartCampaign(old);
+    expect(fresh).toMatchObject({ money: 60, sector: 0, ships: 3 });
+    expect(fresh.company).toBe(old.company);
   });
 });

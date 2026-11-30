@@ -23,6 +23,8 @@ import { normalizeRun, type RunState } from './run';
 export type Levels = Record<UpgradeId, number>;
 export type Cargo = Record<OreId, number>;
 
+export const CAMPAIGN_SHIPS = 3;
+
 export interface SaveData {
   v: 5;
   money: number;
@@ -31,6 +33,8 @@ export interface SaveData {
   sectorEarned: number;
   levels: Levels;
   won: boolean;
+  /** Ships left in the campaign. At 0 the campaign is over; winning stops the count. */
+  ships: number;
   selectedPilot: PilotId;
   selectedSkin: ShipSkinId;
   selectedWeapon: WeaponId;
@@ -105,6 +109,7 @@ export function newSave(): SaveData {
     sectorEarned: 0,
     levels,
     won: false,
+    ships: CAMPAIGN_SHIPS,
     selectedPilot: 'prospector',
     selectedSkin: 'industrial',
     selectedWeapon: 'miner',
@@ -122,6 +127,26 @@ export function newSave(): SaveData {
   };
   refreshUnlocks(save);
   return save;
+}
+
+/** Takes a ship after a campaign death and returns how many are left. */
+export function loseShip(save: SaveData): number {
+  if (!save.won && save.ships > 0) save.ships -= 1;
+  return save.ships;
+}
+
+export function campaignOver(save: SaveData): boolean {
+  return !save.won && save.ships === 0;
+}
+
+/** A new campaign. The company and any expedition under way outlive the old one. */
+export function restartCampaign(old: SaveData | null): SaveData {
+  const fresh = newSave();
+  if (old) {
+    fresh.company = old.company;
+    fresh.run = old.run;
+  }
+  return fresh;
 }
 
 export interface ShipStats {
@@ -406,6 +431,10 @@ export function normalizeSave(value: unknown): SaveData | null {
     sectorEarned: typeof data.sectorEarned === 'number' && Number.isFinite(data.sectorEarned) ? Math.max(0, data.sectorEarned) : 0,
     levels,
     won: data.won === true,
+    // saves from before the limit start with a full set
+    ships: typeof data.ships === 'number' && Number.isInteger(data.ships)
+      ? Math.min(CAMPAIGN_SHIPS, Math.max(0, data.ships))
+      : CAMPAIGN_SHIPS,
     selectedPilot,
     selectedSkin,
     selectedWeapon,

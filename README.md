@@ -19,6 +19,7 @@ Play: https://dagavedant.github.io/Space-Mining-Mission/
 - Q fires a pulse that clears enemy shots and shoves rocks, then recharges.
 - Some rocks are special: volatile ones explode and chain, crystals pay extra if you hit the glowing point, dense cores shrug off light hits, and comets are fast and rich. Breaking rocks in quick succession builds a streak that drops extra ore.
 - Later sectors and deeper expeditions add shielded gunships (flank them), mine layers, scavengers that race you to loose ore, and elite pirates.
+- The campaign gives you three ships. Losing one costs a salvage fee and your cargo; losing the third before you beat the Dreadnought is game over, and a new campaign starts (the Company and any expedition under way are kept). After you win, free play has no limit.
 - Esc pauses, M mutes. The settings menu supports key rebinding, aim sensitivity, volume, screen shake, reduced motion, HUD scaling and an optional launch tutorial. Settings and AI progress save locally; campaign progress syncs to your account when signed in.
 - Touch controls support movement, aiming/firing and boosting on mobile layouts. Landscape orientation is recommended.
 - A small round map in the bottom-right corner marks gravity wells, planets, pirates, salvage sites and the warp gate. Pirates and the Dreadnought show visual attack warnings; sector debriefs recap mining, combat, damage and hazard alerts.

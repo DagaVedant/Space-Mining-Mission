@@ -19,8 +19,13 @@ import {
 import { HOLE_FRAMES, HOLE_SCALE, holeKey } from '../blackhole';
 import { createMarket, priceOf, stepMarket, type MarketState } from '../market';
 import {
+  CAMPAIGN_SHIPS,
   buyUpgrade,
+  campaignOver,
   cargoTotal,
+  loseShip,
+  persist,
+  restartCampaign,
   droneUpkeepPerSecond,
   emptyCargo,
   makeContract,
@@ -52,7 +57,7 @@ import {
   type ShopApi,
 } from '../ui';
 import { loadSettings, saveSettings, type ControlAction, type GameSettings } from '../settings';
-import { session } from '../session';
+import { resetSession, session } from '../session';
 import { mountTouchControls, type TouchControls } from '../touch';
 import { BOSS_NAMES, Voyage, startRun } from '../voyage';
 import type { RunReport } from '../company';
@@ -1126,11 +1131,41 @@ export class PlayScene extends Phaser.Scene {
       this.time.delayedCall(2200, () => this.finishRun('death', report));
       return;
     }
+    this.deadBanner = true;
+    // a ship that goes down with the Dreadnought does not count: the campaign is already won
+    const left = this.bossSlain ? this.save.ships : loseShip(this.save);
+    if (campaignOver(this.save)) {
+      this.modal = true;
+      // saved at once, so closing the tab cannot bring the ship back
+      this.store();
+      this.time.delayedCall(2200, () => this.showGameOver());
+      return;
+    }
     const fee = Math.min(this.save.money, Math.round(this.save.money * 0.08 + 25));
     this.save.money -= fee;
-    this.deadBanner = true;
-    hud.toast(`Ship lost. Salvage crew fee ${money(fee)}${lost ? `, ${lost} ore lost` : ''}.`, 'bad');
+    this.store();
+    const remaining = this.save.won ? '' : ` ${left} ${left === 1 ? 'ship' : 'ships'} left.`;
+    hud.toast(`Ship lost.${remaining} Salvage crew fee ${money(fee)}${lost ? `, ${lost} ore lost` : ''}.`, 'bad');
     this.time.delayedCall(2800, () => this.respawn());
+  }
+
+  private showGameOver(): void {
+    showOverlay(
+      'GAME OVER',
+      `All ${CAMPAIGN_SHIPS} ships are lost. You reached sector ${this.save.sector + 1} and earned ${money(this.save.lifetime)} in total.`,
+      [
+        { label: 'Start a new campaign', primary: true, onClick: () => this.startOver() },
+        { label: 'Main menu', onClick: () => this.toMenu() },
+      ],
+    );
+  }
+
+  private startOver(): void {
+    const fresh = restartCampaign(this.voyage.home);
+    persist(fresh);
+    resetSession(fresh);
+    closeOverlay();
+    this.scene.restart();
   }
 
   private respawn(): void {
@@ -1429,6 +1464,8 @@ export class PlayScene extends Phaser.Scene {
         this.store();
         return;
       }
+      // drones or a blast can finish the boss after the last ship is gone: the game stays over
+      if (campaignOver(this.save)) return;
       this.earn(5000);
       this.save.won = true;
       this.store();
@@ -2413,7 +2450,7 @@ export class PlayScene extends Phaser.Scene {
     let msg: string | null = null;
     let kind: 'warn' | 'danger' | 'good' = 'warn';
     if (this.deadBanner) {
-      msg = this.voyage.run ? 'SHIP LOST' : 'SHIP LOST - RECOVERY IN PROGRESS';
+      msg = this.voyage.run ? 'SHIP LOST' : campaignOver(this.save) ? 'LAST SHIP LOST' : 'SHIP LOST - RECOVERY IN PROGRESS';
       kind = 'danger';
     } else if (f.phase === 'warn') {
       msg = `SOLAR FLARE IN ${Math.ceil(f.t)} - SHELTER AT THE STATION`;
@@ -2618,6 +2655,7 @@ export class PlayScene extends Phaser.Scene {
       cargo: this.cargo,
       cargoMax: this.stats.cargoMax,
       money: this.save.money,
+      ships: this.voyage.run || this.save.won ? null : this.save.ships,
       place: info.name,
       earned: info.earned,
       goal: info.goal,

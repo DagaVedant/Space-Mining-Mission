@@ -19,6 +19,8 @@ import { priceOf, targetMult, type MarketState } from './market';
 import type { Account } from './cloud';
 import { loadSettings, saveSettings, type ControlAction } from './settings';
 import {
+  CAMPAIGN_SHIPS,
+  campaignOver,
   canBuyUpgrade,
   cargoTotal,
   ensureDailyQuests,
@@ -62,6 +64,8 @@ export interface HudState {
   cargo: Cargo;
   cargoMax: number;
   money: number;
+  /** Campaign ships left, or null where there is no limit. */
+  ships: number | null;
   place: string;
   earned: number;
   goal: number;
@@ -187,6 +191,7 @@ function buildHud(): void {
       <div id="goal-text" class="dimt"></div>
       <div id="mission-text" role="status" aria-live="polite"></div>
       <div id="v-cargo" class="dimt"></div>
+      <div id="v-ships"></div>
       <div id="v-pulse"></div>
     </div>
     <div id="toasts" aria-live="polite"></div>
@@ -260,6 +265,8 @@ export const hud = {
     setText('discovery-count', `${s.discoveries}/${s.discoveryTotal}`);
     setText('v-cargo', `Hold ${used} / ${s.cargoMax}`);
     el('v-cargo').classList.toggle('full', used >= s.cargoMax);
+    el('v-ships').classList.toggle('hidden', s.ships === null);
+    if (s.ships !== null) setText('v-ships', `Ships ${s.ships} / ${CAMPAIGN_SHIPS}`);
     const ready = s.pulse.wait <= 0;
     setText('v-pulse', ready ? `Pulse ready (${KEY_LABELS[s.pulse.key] ?? s.pulse.key})` : `Pulse ${Math.ceil(s.pulse.wait)}s`);
     el('v-pulse').classList.toggle('cooling', !ready);
@@ -845,6 +852,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     </div>`;
   const how = `<ul class="how">
     <li>Move with movement keys; aim with mouse/touch or the aim-left/aim-right bindings; fire with your fire key</li>
+    <li>The campaign gives you ${CAMPAIGN_SHIPS} ships. Lose them all before beating the Dreadnought and it is game over</li>
     <li>Campaign sectors require both the quota and the displayed mission objective to open the next gate</li>
     <li><b>E</b> dock at the station to sell, repair and upgrade</li>
     <li><b>Q</b> pulse clears enemy shots and shoves rocks, then recharges</li>
@@ -920,7 +928,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     button('.menu-nav', label, () => open(view)).dataset.open = view;
   };
 
-  button('.menu-play', save ? 'Continue campaign' : 'Play against AI', actions.playAi).className = 'primary';
+  button('.menu-play', !save ? 'Play against AI' : campaignOver(save) ? 'Start a new campaign' : 'Continue campaign', actions.playAi).className = 'primary';
   if (save && expeditions) {
     button('.menu-play', save.run ? `Resume expedition (depth ${save.run.depth + 1})` : 'Expedition', () => open('expedition')).dataset.open =
       'expedition';

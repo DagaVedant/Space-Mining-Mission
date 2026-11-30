@@ -20,7 +20,7 @@ import {
   syncCloudSave,
 } from '../cloud';
 import { buyCompanyUpgrade, collectOutposts } from '../company';
-import { claimDailyQuest, clearSave, loadSave, newSave, persist, setCloudSyncHandler } from '../progress';
+import { campaignOver, claimDailyQuest, clearSave, loadSave, newSave, persist, restartCampaign, setCloudSyncHandler } from '../progress';
 import { resetSession, session } from '../session';
 import { applyGameSettings, closeOverlay, showMenu, type MenuActions } from '../ui';
 import { loadSettings } from '../settings';
@@ -147,12 +147,7 @@ export class MenuScene extends Phaser.Scene {
       },
       newGame: () => {
         clearSave();
-        const fresh = newSave();
-        // the company and any expedition under way outlive the campaign
-        if (save) {
-          fresh.company = save.company;
-          fresh.run = save.run;
-        }
+        const fresh = restartCampaign(save);
         persist(fresh);
         this.begin(fresh);
       },
@@ -284,6 +279,10 @@ export class MenuScene extends Phaser.Scene {
   private begin(save: ReturnType<typeof newSave>, mode: VoyageMode = 'campaign'): void {
     this.menuEpoch++;
     sfx.init();
+    if (mode === 'campaign' && campaignOver(save)) {
+      save = restartCampaign(save);
+      persist(save);
+    }
     resetSession(save, mode);
     closeOverlay();
     this.scene.start('Play');
