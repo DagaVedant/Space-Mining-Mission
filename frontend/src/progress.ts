@@ -285,11 +285,6 @@ export function resolveContracts(cargo: Cargo, active: Contract[], now: number):
 
 const KEY = 'rockbreaker-save-v2';
 const LEGACY_KEY = 'rockbreaker-save-v1';
-let cloudSync: ((save: SaveData) => Promise<void>) | null = null;
-
-export function setCloudSyncHandler(handler: ((save: SaveData) => Promise<void>) | null): void {
-  cloudSync = handler;
-}
 
 export function normalizeSave(value: unknown): SaveData | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -392,7 +387,7 @@ export function loadSave(): SaveData | null {
   }
 }
 
-export function persist(save: SaveData, sync = true, touch = true): void {
+export function persist(save: SaveData, touch = true): void {
   try {
     save.v = 5;
     if (touch) save.updatedAt = Date.now();
@@ -400,12 +395,6 @@ export function persist(save: SaveData, sync = true, touch = true): void {
     localStorage.removeItem(LEGACY_KEY);
   } catch (error) {
     console.warn('Unable to persist campaign save in localStorage.', error);
-  }
-  if (sync && cloudSync) {
-    void cloudSync(save).catch((error: unknown) => {
-      console.error('Cloud save sync failed; the local save is still available.', error);
-      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('rockbreaker-cloud-save-error'));
-    });
   }
 }
 

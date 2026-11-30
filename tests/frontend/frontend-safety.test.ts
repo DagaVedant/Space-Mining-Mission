@@ -1,25 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { KEY_AIM_SPEED, turnAim } from '../src/aim';
-import { connectSources, contentSecurityPolicy } from '../src/csp';
-import { escapeHtml } from '../src/html';
-import { MIN_NEW_PASSWORD, newPasswordProblem } from '../src/password';
-import { defaultSettings, normalizeSettings } from '../src/settings';
-import { ignorableError } from '../src/status';
+import { KEY_AIM_SPEED, turnAim } from '../../frontend/src/aim';
+import { contentSecurityPolicy } from '../../frontend/src/csp';
+import { escapeHtml } from '../../frontend/src/html';
+import { defaultSettings, normalizeSettings } from '../../frontend/src/settings';
+import { ignorableError } from '../../frontend/src/status';
 
 describe('escapeHtml', () => {
   it('neutralises markup and attribute breakouts', () => {
     expect(escapeHtml('<img src=x onerror="alert(1)">')).toBe('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
     expect(escapeHtml("it's & done")).toBe('it&#39;s &amp; done');
     expect(escapeHtml(42)).toBe('42');
-  });
-});
-
-describe('new password rule', () => {
-  it('asks for at least 15 characters and allows any composition', () => {
-    expect(newPasswordProblem('short')).toMatch(/at least 15/);
-    expect(newPasswordProblem('a'.repeat(MIN_NEW_PASSWORD))).toBe('');
-    expect(newPasswordProblem('correct horse battery')).toBe('');
-    expect(newPasswordProblem('x'.repeat(129))).toMatch(/at most 128/);
   });
 });
 
@@ -53,17 +43,13 @@ describe('keyboard aiming', () => {
 });
 
 describe('content security policy', () => {
-  it('allows only the configured cloud-save API origin', () => {
-    expect(connectSources('https://api.example.com/')).toEqual(["'self'", 'https://api.example.com']);
-    expect(connectSources('')).toEqual(["'self'"]);
-  });
-
-  it('keeps scripts to the site itself', () => {
-    const policy = contentSecurityPolicy(["'self'"]);
+  it('keeps connections and scripts to the site itself', () => {
+    const policy = contentSecurityPolicy();
     expect(policy).toContain("script-src 'self'");
     expect(policy).not.toContain('unsafe-eval');
     expect(policy).toContain("object-src 'none'");
     expect(policy).toContain("connect-src 'self'");
+    expect(policy).not.toContain('api.example.com');
   });
 });
 

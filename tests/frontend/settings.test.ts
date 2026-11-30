@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSettings, normalizeSettings } from '../src/settings';
+import { defaultSettings, normalizeSettings } from '../../frontend/src/settings';
 
 describe('settings', () => {
   it('fills missing values with accessible defaults', () => {

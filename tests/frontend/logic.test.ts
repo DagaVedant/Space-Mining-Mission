@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DISCOVERY_SITES, ORE_IDS, SECTORS, UPGRADES } from '../src/data';
-import { createMarket, stepMarket } from '../src/market';
+import { DISCOVERY_SITES, ORE_IDS, SECTORS, UPGRADES } from '../../frontend/src/data';
+import { createMarket, stepMarket } from '../../frontend/src/market';
 import {
   addEarnings,
   buyUpgrade,
@@ -25,8 +25,8 @@ import {
   sectorGoalReached,
   statsFor,
   upgradeCost,
-} from '../src/progress';
-import { mulberry32, pickWeighted } from '../src/rng';
+} from '../../frontend/src/progress';
+import { mulberry32, pickWeighted } from '../../frontend/src/rng';
 
 describe('market', () => {
   it('keeps prices inside bounds over a long run', () => {

@@ -1,6 +1,6 @@
 /**
  * GitHub Pages cannot send frame-ancestors, and a meta CSP cannot set it, so the page guards itself:
- * inside someone else's frame it does not start the game or restore the signed-in session. It shows a
+ * inside someone else's frame it does not start the game or read local progress. It shows a
  * link that opens the game in its own tab instead, so a page cannot overlay or click through the game.
  */
 export function isFramed(win: { top: unknown; self: unknown }): boolean {

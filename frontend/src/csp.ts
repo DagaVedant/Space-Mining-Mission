@@ -1,19 +1,5 @@
-/** Origins the game talks to: the page itself and the cloud-save API. */
-export function connectSources(apiUrl: string): string[] {
-  const sources = new Set<string>(["'self'"]);
-  const add = (url: string): void => {
-    try {
-      sources.add(new URL(url).origin);
-    } catch {
-      // unset or relative: the page's own origin, already covered by 'self'
-    }
-  };
-  const api = apiUrl.trim().replace(/\/$/, '');
-  add(api);
-  return [...sources];
-}
-
-export function contentSecurityPolicy(connect: string[]): string {
+/** Origins the game talks to: the page itself. */
+export function contentSecurityPolicy(): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -23,7 +9,7 @@ export function contentSecurityPolicy(connect: string[]): string {
     "img-src 'self' data: blob:",
     "media-src 'self' data: blob:",
     "font-src 'self'",
-    `connect-src ${connect.join(' ')}`,
+    "connect-src 'self'",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

@@ -1,7 +1,7 @@
-// Tests of the API wait in smoke.mjs with a fake fetch and clock. Run: node --test scripts/smoke.test.mjs
+// Tests of the API wait in smoke.mjs with a fake fetch and clock. Run: node --test tests/scripts/smoke.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { waitForApi } from "./smoke.mjs";
+import { waitForApi } from "../../scripts/smoke.mjs";
 
 const URL = "https://api.example.invalid/api/live";
 

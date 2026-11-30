@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gameAddress, isFramed, showFramedNotice } from '../src/frame';
+import { gameAddress, isFramed, showFramedNotice } from '../../frontend/src/frame';
 
 describe('frame guard', () => {
   it('sees a page that is not the top window as framed', () => {

@@ -16,7 +16,6 @@ import {
 import { sfx } from './audio';
 import { oreIcon } from './oreart';
 import { priceOf, targetMult, type MarketState } from './market';
-import type { Account } from './cloud';
 import { loadSettings, saveSettings, type ControlAction } from './settings';
 import {
   CAMPAIGN_SHIPS,
@@ -46,7 +45,6 @@ import { shopArt } from './shopart';
 import { PERKS, claimsFor, type PerkDef, type PerkId, type RunEnd } from './run';
 import type { VoyageInfo } from './voyage';
 import { escapeHtml } from './html';
-import { newPasswordProblem } from './password';
 
 const root = (): HTMLElement => document.getElementById('ui') as HTMLElement;
 const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
@@ -633,33 +631,16 @@ export interface MenuActions {
   playAi: () => void;
   expedition: () => void;
   newGame: () => void;
-  authenticate: (username: string, password: string, register: boolean, accepted: boolean) => Promise<{
-    recoveryCode?: string;
-    mustChangePassword: boolean;
-  }>;
-  recoverAccount: (username: string, recoveryCode: string, newPassword: string) => Promise<{ recoveryCode: string }>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  rotateRecoveryCode: (password: string) => Promise<string>;
-  signOut: () => Promise<void>;
-  signOutEverywhere: () => Promise<void>;
-  deleteAccount: (password: string) => Promise<void>;
   selectPilot: (pilot: PilotId) => void;
   selectSkin: (skin: ShipSkinId) => void;
   selectWeapon: (weapon: WeaponId) => void;
   buyCompany: (id: CompanyUpgradeId) => void;
-  /** redraws the menu from the current save and account */
-  refresh: () => void;
-  /** offered next to the menu notice when the last online request failed */
-  retry?: () => void;
-  passwordChangeRequired: boolean;
 }
 
-type MenuView = 'home' | 'expedition' | 'company' | 'loadout' | 'account' | 'how';
-type AuthForm = 'signin' | 'register' | 'recover';
+type MenuView = 'home' | 'expedition' | 'company' | 'loadout' | 'how';
 
 // kept outside showMenu so a redraw (picking a pilot) stays on the same page
 let menuView: MenuView = 'home';
-let authForm: AuthForm = 'signin';
 // so buying again does not mean finding the same button again
 let lastBuy = '';
 
@@ -769,7 +750,7 @@ function menuPage(view: MenuView, title: string, body: string): string {
   </section>`;
 }
 
-export function showMenu(save: SaveData | null, account: Account | null, actions: MenuActions, notice = '', away = 0): void {
+export function showMenu(save: SaveData | null, actions: MenuActions, away = 0): void {
   const scrolled = document.querySelector('.menu-body')?.scrollTop ?? 0;
   closeOverlay();
   const expeditions = save !== null && expeditionsUnlocked(save);
@@ -780,102 +761,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
   const info = save
     ? `<p class="save">Sector ${save.sector + 1}, ${escapeHtml(SECTORS[save.sector].name)}<br>${money(save.money)} · ${upgrades} upgrades</p>`
     : '';
-  const legalLinks = `<a href="./terms.html" target="_blank" rel="noopener">Read the Terms of Service</a> <a href="./privacy.html" target="_blank" rel="noopener">Read the Privacy Policy</a>`;
-  const passwordInput = (form: string, name: string, label: string, autocomplete: 'current-password' | 'new-password', hint = ''): string => {
-    const id = `${form}-${name}`;
-    const hintId = `${id}-hint`;
-    return `<label for="${id}">${label}</label>
-      <span class="pw-field">
-        <input id="${id}" name="${name}" type="password" maxlength="128" ${autocomplete === 'new-password' ? 'minlength="15"' : ''}
-          autocomplete="${autocomplete}" autocapitalize="off" spellcheck="false" required ${hint ? `aria-describedby="${hintId}"` : ''}>
-        <button type="button" data-toggle-password aria-controls="${id}" aria-pressed="false">Show</button>
-      </span>
-      ${hint ? `<small class="field-hint" id="${hintId}">${hint}</small>` : ''}`;
-  };
-  const newPasswordHint = 'At least 15 characters. A short sentence works well. Common or leaked passwords are refused.';
-  const googleSignInOption = (form: 'signin' | 'register'): string => `<div class="google-signin-option">
-    <button class="google-signin" type="button" disabled aria-describedby="${form}-google-signin-note">
-      <span class="google-mark" aria-hidden="true">G</span>
-      <span>Continue with Google</span>
-      <span class="google-coming-soon">Coming soon</span>
-    </button>
-    <p class="google-signin-note" id="${form}-google-signin-note">Google sign-in isn't available yet. Use your username and password below.</p>
-  </div>
-  <div class="account-divider" aria-hidden="true"><span>or use your account</span></div>`;
-  const forced = account !== null && actions.passwordChangeRequired;
-  if (forced) menuView = 'account';
-  const accountPanel = account
-    ? `<div class="account-panel account-panel-signed">
-        <p class="account-who"><b>Signed in:</b> ${escapeHtml(account.username)}</p>
-        ${forced ? '<p class="account-warning" role="alert">Choose a new password to keep using this account online. Your campaign still plays offline.</p>' : ''}
-        <form class="account-subform" id="password-form">
-          <h3>Change password</h3>
-          ${passwordInput('change', 'currentPassword', 'Current password', 'current-password')}
-          ${passwordInput('change', 'newPassword', 'New password', 'new-password', newPasswordHint)}
-          <button type="submit" class="primary">Update password</button>
-          <p class="account-status" role="status"></p>
-        </form>
-        ${forced ? '' : `<div class="account-actions">
-          <button type="button" data-account="logout">Sign out</button>
-          <button type="button" data-account="logout-all">Sign out everywhere</button>
-        </div>
-        <form class="account-subform" id="recovery-code-form">
-          <h3>New recovery code</h3>
-          <p class="field-hint">Replaces your old code. You need it to reset a forgotten password.</p>
-          ${passwordInput('code', 'password', 'Password', 'current-password')}
-          <button type="submit">Get a new code</button>
-        </form>
-        <form class="account-subform account-danger" id="delete-account-form">
-          <h3>Delete account</h3>
-          <p class="field-hint">Permanently deletes your account and cloud save, and removes the save kept in this browser. This cannot be undone.</p>
-          ${passwordInput('delete', 'password', 'Password', 'current-password')}
-          <label for="delete-confirm">Type DELETE to confirm</label>
-          <input id="delete-confirm" name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
-          <button type="submit" class="danger">Delete account permanently</button>
-        </form>`}
-        ${forced ? `<div class="account-actions"><button type="button" data-account="logout">Sign out</button></div>` : ''}
-        <p class="account-status" role="status"></p>
-      </div>`
-    : `<form class="account-panel account-panel-auth${authForm === 'signin' ? '' : ' hidden'}" id="signin-form">
-        <h3>Welcome back</h3>
-        <p class="account-intro">Sign in to sync your cloud save across devices.</p>
-        ${googleSignInOption('signin')}
-        <label for="signin-username">Username</label>
-        <input id="signin-username" name="username" minlength="3" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" required>
-        ${passwordInput('signin', 'password', 'Password', 'current-password')}
-        <button type="submit" class="primary">Sign in</button>
-        <div class="account-actions">
-          <button type="button" data-auth-form="register">Create an account</button>
-          <button type="button" data-auth-form="recover">Forgot password?</button>
-        </div>
-        <p class="account-status" role="status"></p>
-      </form>
-      <form class="account-panel account-panel-auth${authForm === 'register' ? '' : ' hidden'}" id="register-form">
-        <h3>Create your account</h3>
-        <p class="account-intro">Save your progress online and pick up on another device.</p>
-        ${googleSignInOption('register')}
-        <label for="register-username">Username</label>
-        <input id="register-username" name="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autocapitalize="off" spellcheck="false" required aria-describedby="register-username-hint">
-        <small class="field-hint" id="register-username-hint">3 to 24 letters, digits or underscores.</small>
-        ${passwordInput('register', 'password', 'Password', 'new-password', newPasswordHint)}
-        <label class="check account-accept"><input name="accepted" type="checkbox" required aria-describedby="register-legal"> <span>I agree to the Terms of Service and Privacy Policy, and I am 13 or older.</span></label>
-        <p class="menu-legal" id="register-legal">${legalLinks}</p>
-        <button type="submit" class="primary">Create account</button>
-        <div class="account-actions"><button type="button" data-auth-form="signin">I already have an account</button></div>
-        <p class="account-status" role="status"></p>
-      </form>
-      <form class="account-panel account-panel-auth${authForm === 'recover' ? '' : ' hidden'}" id="recover-form">
-        <h3>Reset password</h3>
-        <p class="field-hint">Use the recovery code you saved when you created the account. There is no email reset.</p>
-        <label for="recover-username">Username</label>
-        <input id="recover-username" name="username" minlength="3" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" required>
-        <label for="recover-code">Recovery code</label>
-        <input id="recover-code" name="recoveryCode" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-        ${passwordInput('recover', 'newPassword', 'New password', 'new-password', newPasswordHint)}
-        <button type="submit" class="primary">Reset password</button>
-        <div class="account-actions"><button type="button" data-auth-form="signin">Back to sign in</button></div>
-        <p class="account-status" role="status"></p>
-      </form>`;
   const skinOptions = save
     ? SHIP_SKINS.filter((skin) => save.unlockedSkins.includes(skin.id))
         .map((skin) => `<option value="${escapeHtml(skin.id)}" ${save.selectedSkin === skin.id ? 'selected' : ''}>${escapeHtml(skin.name)}</option>`)
@@ -943,7 +828,7 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
     <li><b>Q</b> pulse clears enemy shots and shoves rocks, then recharges</li>
     <li>Break rocks in quick succession to build a streak that drops extra ore</li>
     <li>Expeditions open after sector 2. Claims from them buy permanent Company upgrades</li>
-    <li>Play the mining campaign against AI, offline or signed in to sync your save</li>
+    <li>Play the mining campaign against AI; progress saves in this browser</li>
   </ul>`;
   o.innerHTML = `
     <div class="win menu-body">
@@ -955,7 +840,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
           ${info}
           ${save && !expeditions ? '<p class="save">Expeditions open after sector 2.</p>' : ''}
           ${away > 0 ? `<p class="save" role="status">Outposts earned ${whole(away)} Claims.</p>` : ''}
-          <p class="menu-status" role="status"></p>
           <nav class="menu-nav" aria-label="Menu"></nav>
           <p class="menu-legal">
             <a href="./privacy.html" target="_blank" rel="noopener">Privacy</a>
@@ -966,7 +850,6 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
         ${save && expeditions ? menuPage('expedition', 'Expedition', expeditionPage(save)) : ''}
         ${save && expeditions ? menuPage('company', 'Company', companyPage(save.company, away)) : ''}
         ${menuPage('loadout', 'Loadout', loadout)}
-        ${menuPage('account', 'Account', accountPanel)}
         ${menuPage('how', 'How to play', how)}
       </div>
     </div>`;
@@ -1018,10 +901,9 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
 
   if (expeditions) link('Company', 'company');
   link('Loadout', 'loadout');
-  link(account ? 'Account' : 'Sign in / Account', 'account');
   button('.menu-nav', 'Settings', () =>
     showSettings(() => {
-      showMenu(save, account, actions, notice, away);
+      showMenu(save, actions, away);
       // the menu is drawn again, so focus goes back to the button that opened the dialog
       document.querySelector<HTMLElement>('.menu-nav [data-settings]')?.focus();
     }),
@@ -1059,184 +941,12 @@ export function showMenu(save: SaveData | null, account: Account | null, actions
       actions.buyCompany(lastBuy as CompanyUpgradeId);
     });
   });
-  // a form stays disabled while its request runs, so a second click cannot submit it twice
-  const run = (form: HTMLElement, task: () => Promise<unknown>): void => {
-    const fields = Array.from(form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button'));
-    if (fields.some((field) => field.disabled)) return;
-    for (const field of fields) field.disabled = true;
-    form.setAttribute('aria-busy', 'true');
-    void task()
-      .catch((error: unknown) => setAccountStatus(o, error))
-      .finally(() => {
-        for (const field of fields) field.disabled = false;
-        form.removeAttribute('aria-busy');
-      });
-  };
-  const field = (form: HTMLFormElement, name: string): string => String(new FormData(form).get(name) ?? '');
-  const showRecoveryCode = (code: string, intro: string): void => {
-    showOverlay(
-      'SAVE YOUR RECOVERY CODE',
-      `${escapeHtml(intro)} This code is the only way to reset a forgotten password. It is shown once and there is no email reset, so store it somewhere safe now.`,
-      [{ label: 'I have saved it', primary: true, onClick: actions.refresh }],
-      `<div class="recovery-code"><textarea readonly rows="2" aria-label="Recovery code" spellcheck="false">${escapeHtml(code)}</textarea><button type="button" data-copy-code>Copy</button></div>
-      <p class="recovery-copy-status" role="status"></p>`,
-    );
-    const box = overlayEl;
-    const input = box?.querySelector<HTMLTextAreaElement>('.recovery-code textarea');
-    const status = box?.querySelector<HTMLElement>('.recovery-copy-status');
-    const copyByHand = (): void => {
-      input?.select();
-      if (status) status.textContent = 'Press Ctrl+C (or Cmd+C) to copy the selected code.';
-    };
-    box?.querySelector('[data-copy-code]')?.addEventListener('click', () => {
-      if (!navigator.clipboard) {
-        copyByHand();
-        return;
-      }
-      navigator.clipboard.writeText(code).then(
-        () => {
-          if (status) status.textContent = 'Copied to the clipboard.';
-        },
-        copyByHand,
-      );
-    });
-  };
-  o.querySelectorAll<HTMLButtonElement>('[data-toggle-password]').forEach((toggle) => {
-    toggle.setAttribute('aria-label', 'Show password');
-    toggle.addEventListener('click', () => {
-      const input = o.querySelector<HTMLInputElement>(`#${toggle.getAttribute('aria-controls') ?? ''}`);
-      if (!input) return;
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      toggle.textContent = show ? 'Hide' : 'Show';
-      toggle.setAttribute('aria-pressed', String(show));
-      toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-    });
-  });
-  o.querySelectorAll<HTMLButtonElement>('[data-auth-form]').forEach((switcher) => {
-    switcher.addEventListener('click', () => {
-      authForm = switcher.dataset.authForm as AuthForm;
-      for (const [name, id] of [['signin', 'signin-form'], ['register', 'register-form'], ['recover', 'recover-form']] as const) {
-        o.querySelector(`#${id}`)?.classList.toggle('hidden', name !== authForm);
-      }
-      o.querySelector<HTMLElement>(`#${authForm}-form input`)?.focus();
-    });
-  });
-  o.querySelectorAll<HTMLButtonElement>('[data-account="logout"]').forEach((button) => {
-    button.addEventListener('click', () => run(button.parentElement as HTMLElement, actions.signOut));
-  });
-  o.querySelector<HTMLButtonElement>('[data-account="logout-all"]')?.addEventListener('click', (event) => {
-    run((event.currentTarget as HTMLElement).parentElement as HTMLElement, actions.signOutEverywhere);
-  });
-  const passwordForm = o.querySelector<HTMLFormElement>('#password-form');
-  passwordForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const currentPassword = field(passwordForm, 'currentPassword');
-    const newPassword = field(passwordForm, 'newPassword');
-    const problem = newPasswordProblem(newPassword);
-    if (problem) return setAccountStatus(o, problem);
-    run(passwordForm, () => actions.changePassword(currentPassword, newPassword));
-  });
-  const recoveryCodeForm = o.querySelector<HTMLFormElement>('#recovery-code-form');
-  recoveryCodeForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const password = field(recoveryCodeForm, 'password');
-    run(recoveryCodeForm, async () => {
-      const code = await actions.rotateRecoveryCode(password);
-      showRecoveryCode(code, 'Your old recovery code no longer works.');
-    });
-  });
-  const deleteForm = o.querySelector<HTMLFormElement>('#delete-account-form');
-  deleteForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const password = field(deleteForm, 'password');
-    if (field(deleteForm, 'confirm').trim() !== 'DELETE') return setAccountStatus(o, 'Type DELETE in capitals to confirm.');
-    run(deleteForm, () => actions.deleteAccount(password));
-  });
-
-  const signinForm = o.querySelector<HTMLFormElement>('#signin-form');
-  signinForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const username = field(signinForm, 'username').trim();
-    const password = field(signinForm, 'password');
-    // a successful sign-in redraws the menu, which should land on the home page
-    menuView = 'home';
-    run(signinForm, async () => {
-      try {
-        await actions.authenticate(username, password, false, false);
-      } catch (error) {
-        menuView = 'account';
-        throw error;
-      }
-    });
-  });
-  const registerForm = o.querySelector<HTMLFormElement>('#register-form');
-  registerForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const username = field(registerForm, 'username').trim();
-    const password = field(registerForm, 'password');
-    const problem = newPasswordProblem(password);
-    if (problem) return setAccountStatus(o, problem);
-    if (field(registerForm, 'accepted') !== 'on') {
-      return setAccountStatus(o, 'To create an account, agree to the Terms and Privacy Policy and confirm you are 13 or older.');
-    }
-    menuView = 'home';
-    run(registerForm, async () => {
-      try {
-        const result = await actions.authenticate(username, password, true, true);
-        authForm = 'signin';
-        if (result.recoveryCode) showRecoveryCode(result.recoveryCode, 'Your account is ready.');
-      } catch (error) {
-        menuView = 'account';
-        throw error;
-      }
-    });
-  });
-  const recoverForm = o.querySelector<HTMLFormElement>('#recover-form');
-  recoverForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const username = field(recoverForm, 'username').trim();
-    const recoveryCode = field(recoverForm, 'recoveryCode').trim();
-    const newPassword = field(recoverForm, 'newPassword');
-    const problem = newPasswordProblem(newPassword);
-    if (problem) return setAccountStatus(o, problem);
-    menuView = 'home';
-    run(recoverForm, async () => {
-      try {
-        const result = await actions.recoverAccount(username, recoveryCode, newPassword);
-        authForm = 'signin';
-        showRecoveryCode(result.recoveryCode, 'Your password is reset and every other session was signed out. Your old code is used up, so here is a new one.');
-      } catch (error) {
-        menuView = 'account';
-        throw error;
-      }
-    });
-  });
-  if (actions.retry) {
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.textContent = 'Try again';
-    retry.addEventListener('click', actions.retry);
-    o.querySelector('.menu-status')?.after(retry);
-  }
   root().appendChild(o);
   overlayEl = o;
-  if (notice) {
-    o.querySelectorAll('.menu-status, .account-status').forEach((status) => {
-      status.textContent = notice;
-    });
-  }
   showView(menuView);
   focusView();
   const body = o.querySelector('.menu-body');
   if (body) body.scrollTop = scrolled;
-}
-
-function setAccountStatus(rootElement: HTMLElement, error: unknown): void {
-  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : 'Account request failed.';
-  rootElement.querySelectorAll<HTMLElement>('.account-status').forEach((status) => {
-    status.textContent = message;
-  });
 }
 
 function pips(level: number, max: number): string {

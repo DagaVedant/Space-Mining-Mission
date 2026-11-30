@@ -20,11 +20,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # Each address falls back to what the repository already has: the Pages address of this repository, and the
-      # VITE_API_URL variable. If neither is known the step says it checked nothing.
+      # The site defaults to this repository's Pages address. The API is checked only when API_LIVE_URL is set.
       - name: Check the site and /api/live
         run: node scripts/smoke.mjs
         env:
           SITE_URL: ${{ vars.UPTIME_SITE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
           API_LIVE_URL: ${{ vars.UPTIME_API_LIVE_URL || vars.API_LIVE_URL }}
-          API_BASE_URL: ${{ vars.VITE_API_URL }}

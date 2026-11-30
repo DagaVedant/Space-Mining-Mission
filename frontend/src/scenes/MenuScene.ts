@@ -2,23 +2,8 @@ import Phaser from 'phaser';
 import { sfx } from '../audio';
 import { AST_R, VARIANTS, buildTextures, ensureShipTextures, type Sz } from '../art';
 import { ORE_IDS, SHIP_SKINS, type WeaponId } from '../data';
-import {
-  authenticate,
-  changePassword,
-  currentAccount,
-  currentAuthState,
-  deleteAccount,
-  SESSION_EXPIRED,
-  passwordChangeRequired,
-  recoverAccount,
-  rotateRecoveryCode,
-  restoreCloudSave,
-  signOut,
-  signOutEverywhere,
-  syncCloudSave,
-} from '../cloud';
 import { buyCompanyUpgrade, collectOutposts } from '../company';
-import { campaignOver, clearSave, loadSave, newSave, persist, restartCampaign, setCloudSyncHandler } from '../progress';
+import { campaignOver, clearSave, loadSave, newSave, persist, restartCampaign } from '../progress';
 import { resetSession } from '../session';
 import { applyGameSettings, closeOverlay, showMenu, type MenuActions } from '../ui';
 import { loadSettings } from '../settings';
@@ -35,16 +20,9 @@ export class MenuScene extends Phaser.Scene {
   private drifters: Drifter[] = [];
   private stars: Phaser.GameObjects.TileSprite[] = [];
   private scrollX = 0;
-  private menuEpoch = 0;
-  private activeMenu = false;
   /** outpost income banked on this visit, shown until the menu is left */
   private away = 0;
   private shipPreview!: Phaser.GameObjects.Image;
-  private sessionExpiredHandler = (): void => {
-    if (!this.activeMenu) return;
-    setCloudSyncHandler(null);
-    this.showHome(loadSave(), SESSION_EXPIRED);
-  };
 
   constructor() {
     super('Menu');
@@ -60,7 +38,6 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.activeMenu = true;
     buildTextures(this);
     ensureShipTextures(this, SHIP_SKINS.map((skin) => skin.id));
     applyGameSettings(loadSettings());
@@ -90,41 +67,14 @@ export class MenuScene extends Phaser.Scene {
     this.shipPreview = this.add.image(980, 470, 'ship_industrial').setScale(2.2).setRotation(-0.3);
     this.tweens.add({ targets: this.shipPreview, y: 490, duration: 2600, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
 
-    setCloudSyncHandler(syncCloudSave);
     this.away = 0;
-    const account = currentAccount();
     const local = loadSave();
-    // signed in, wait for the cloud save first: writing the local one now could overwrite it
-    if (!account) this.collectAway(local);
+    this.collectAway(local);
     this.showHome(local);
-    if (account && !passwordChangeRequired()) void this.restoreCloud();
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.activeMenu = false;
-      this.menuEpoch++;
       closeOverlay();
-      window.removeEventListener('rockbreaker-session-expired', this.sessionExpiredHandler);
     });
-    window.addEventListener('rockbreaker-session-expired', this.sessionExpiredHandler);
     window.dispatchEvent(new CustomEvent('rockbreaker-menu-ready'));
-  }
-
-  /** Loads the signed-in account's cloud save; a failure leaves the local save in play with a retry. */
-  private async restoreCloud(notice = ''): Promise<void> {
-    setCloudSyncHandler(syncCloudSave);
-    const epoch = this.menuEpoch;
-    try {
-      const save = await restoreCloudSave(loadSave());
-      if (!this.activeMenu || epoch !== this.menuEpoch) return;
-      this.collectAway(save);
-      this.showHome(save, notice);
-    } catch (error) {
-      if (!this.activeMenu || epoch !== this.menuEpoch) return;
-      const message = error instanceof Error ? error.message : 'Cloud save unavailable.';
-      this.showHome(loadSave(), `Cloud save not loaded: ${message}`, () => {
-        this.showHome(loadSave(), 'Loading your cloud save...');
-        void this.restoreCloud();
-      });
-    }
   }
 
   private collectAway(save: ReturnType<typeof newSave> | null): void {
@@ -135,8 +85,7 @@ export class MenuScene extends Phaser.Scene {
     persist(save);
   }
 
-  private showHome(save: ReturnType<typeof newSave> | null, notice = '', retry?: () => void): void {
-    this.menuEpoch++;
+  private showHome(save: ReturnType<typeof newSave> | null): void {
     this.shipPreview?.setTexture(`ship_${save?.selectedSkin ?? 'industrial'}`);
     const actions: MenuActions = {
       playAi: () => this.begin(save ?? newSave()),
@@ -149,49 +98,6 @@ export class MenuScene extends Phaser.Scene {
         persist(fresh);
         this.begin(fresh);
       },
-      authenticate: async (username, password, register, accepted) => {
-        const auth = await authenticate(username, password, register, accepted);
-        if (auth.state.mustChangePassword) {
-          setCloudSyncHandler(null);
-          this.showHome(loadSave());
-        } else {
-          await this.restoreCloud();
-        }
-        return { recoveryCode: auth.recoveryCode, mustChangePassword: auth.state.mustChangePassword };
-      },
-      recoverAccount: async (username, recoveryCode, newPassword) => {
-        const auth = await recoverAccount(username, recoveryCode, newPassword);
-        await this.restoreCloud('Password reset.');
-        return { recoveryCode: auth.recoveryCode };
-      },
-      changePassword: async (currentPassword, newPassword) => {
-        const wasForced = passwordChangeRequired();
-        await changePassword(currentPassword, newPassword);
-        const notice = 'Password updated. Other sessions were signed out.';
-        if (wasForced) await this.restoreCloud(notice);
-        else this.showHome(loadSave(), notice);
-      },
-      rotateRecoveryCode,
-      signOut: async () => {
-        try {
-          await signOut();
-        } finally {
-          setCloudSyncHandler(null);
-          this.showHome(loadSave());
-        }
-      },
-      signOutEverywhere: async () => {
-        await signOutEverywhere();
-        setCloudSyncHandler(null);
-        this.showHome(loadSave(), 'Signed out on every device.');
-      },
-      deleteAccount: async (password) => {
-        await deleteAccount(password);
-        setCloudSyncHandler(null);
-        clearSave();
-        this.showHome(null, 'Your account and its data were deleted.');
-      },
-      retry,
       selectPilot: (pilot) => {
         if (!save || !save.unlockedPilots.includes(pilot)) return;
         save.selectedPilot = pilot;
@@ -215,15 +121,11 @@ export class MenuScene extends Phaser.Scene {
         persist(save);
         this.showHome(save);
       },
-      refresh: () => this.showHome(loadSave()),
-      passwordChangeRequired: currentAuthState()?.mustChangePassword ?? false,
     };
-    const account = currentAccount();
-    showMenu(save, account, actions, notice, this.away);
+    showMenu(save, actions, this.away);
   }
 
   private begin(save: ReturnType<typeof newSave>, mode: VoyageMode = 'campaign'): void {
-    this.menuEpoch++;
     sfx.init();
     if (mode === 'campaign' && campaignOver(save)) {
       save = restartCampaign(save);

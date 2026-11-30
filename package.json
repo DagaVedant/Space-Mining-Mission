@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "lint": "eslint src tests",
-    "format": "prettier --write src tests index.html",
+    "test": "vitest run --root . tests/frontend",
+    "test:watch": "vitest --root . tests/frontend",
+    "lint": "eslint --config eslint.config.js frontend/src tests/frontend",
+    "format": "prettier --write frontend/src tests/frontend frontend/index.html",
     "check": "npm run lint && npm run test && npm run build"
   },
   "devDependencies": {

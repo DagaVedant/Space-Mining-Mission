@@ -865,8 +865,7 @@ td em.down {
   color: #000;
   font-weight: 400;
 }
-.loadout,
-.account-panel {
+.loadout {
   display: grid;
   grid-template-columns: 1fr;
   gap: 0.6em 0.7em;
@@ -1001,247 +1000,6 @@ td em.down {
 .loadout-controls {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.account-panel {
-  gap: 0.35em;
-}
-.account-panel-auth {
-  gap: 0.65em;
-  color: #202124;
-  font-family: Arial, Helvetica, sans-serif;
-  line-height: 1.4;
-}
-.account-panel.account-panel-auth h3 {
-  margin: 0;
-  color: #202124;
-  font-size: 1.45em;
-  font-weight: 600;
-}
-.account-panel.account-panel-auth > label:not(.check) {
-  margin: 0;
-  font-size: 0.92em;
-  font-weight: 600;
-}
-.account-intro {
-  margin: -0.3em 0 0;
-  color: #5f6368;
-  font-size: 0.92em;
-}
-.google-signin-option {
-  display: grid;
-  gap: 0.4em;
-}
-.google-signin {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.65em;
-  width: 100%;
-  min-height: 2.8em;
-  padding: 0.45em 0.65em;
-  color: #3c4043;
-  background: #fff;
-  border: 1px solid #dadce0;
-  border-radius: 6px;
-  box-shadow: none;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 0.94em;
-  font-weight: 600;
-  text-shadow: none;
-}
-.google-signin:disabled {
-  color: #3c4043;
-  background: #fff;
-  border-color: #dadce0;
-  box-shadow: none;
-  text-shadow: none;
-  opacity: 0.78;
-}
-.google-mark {
-  color: #4285f4;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 1.4em;
-  font-weight: 700;
-}
-.google-coming-soon {
-  margin-left: auto;
-  padding: 0.15em 0.4em;
-  color: #5f6368;
-  background: #f1f3f4;
-  border-radius: 4px;
-  font-size: 0.72em;
-  font-weight: 400;
-  white-space: nowrap;
-}
-.google-signin-note {
-  margin: 0;
-  color: #5f6368;
-  font-size: 0.82em;
-}
-.account-divider {
-  display: flex;
-  align-items: center;
-  gap: 0.7em;
-  color: #5f6368;
-  font-size: 0.8em;
-  text-align: center;
-}
-.account-divider::before,
-.account-divider::after {
-  height: 1px;
-  flex: 1;
-  content: '';
-  background: #dadce0;
-}
-.account-panel-auth input:not([type='checkbox']) {
-  min-height: 2.7em;
-  padding: 0.45em 0.65em;
-  color: #202124;
-  background: #fff;
-  border: 1px solid #9aa0a6;
-  border-radius: 5px;
-  font: inherit;
-}
-.account-panel-auth input:not([type='checkbox']):focus-visible {
-  border-color: #1a73e8;
-  outline: 2px solid #1a73e8;
-  outline-offset: 1px;
-}
-.account-panel-auth .pw-field button {
-  min-width: 4.5em;
-  color: #1a73e8;
-  background: #fff;
-  border: 1px solid #9aa0a6;
-  border-radius: 5px;
-  box-shadow: none;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 0.9em;
-  text-shadow: none;
-}
-.account-panel.account-panel-auth > .primary {
-  min-height: 2.8em;
-  margin-top: 0;
-  color: #fff;
-  background: #1a73e8;
-  border: 1px solid #1a73e8;
-  border-radius: 5px;
-  box-shadow: none;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 1em;
-  font-weight: 600;
-  text-shadow: none;
-}
-.account-panel-auth > .primary:hover:not(:disabled) {
-  background: #1765cc;
-}
-.account-panel-auth .account-actions {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.2em 0.8em;
-}
-.account-panel-auth .account-actions button {
-  flex: 1 1 auto;
-  padding: 0.3em 0;
-  color: #1a73e8;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 0.88em;
-  text-shadow: none;
-  text-decoration: underline;
-}
-.account-panel-auth .field-hint,
-.account-panel-auth .menu-legal {
-  font-family: Arial, Helvetica, sans-serif;
-}
-.account-panel-auth .account-status {
-  color: #b3261e;
-}
-.account-panel h3 {
-  margin: 0 0 0.2em;
-  font-size: 1.1em;
-  font-weight: 400;
-  color: #111;
-}
-.account-panel > label:not(.check),
-.account-subform > label:not(.check) {
-  margin-top: 0.3em;
-  font-size: 0.92em;
-}
-.account-panel > .primary {
-  margin-top: 0.5em;
-}
-.account-who {
-  margin: 0;
-}
-.field-hint {
-  margin: 0;
-  font-size: 0.85em;
-  color: var(--txt);
-}
-.account-subform {
-  display: grid;
-  gap: 0.35em;
-  margin-top: 0.6em;
-  padding-top: 0.6em;
-  border-top: 2px solid var(--lo);
-}
-.account-warning {
-  margin: 0;
-  padding: 0.3em 0.5em;
-  color: #fff;
-  background: #7a1f1f;
-  border: 2px solid #000;
-}
-.account-danger h3 {
-  color: #6a1a1a;
-}
-.pw-field {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.35em;
-  align-items: stretch;
-}
-.pw-field button {
-  min-width: 4.5em;
-  padding-inline: 0.5em;
-}
-.account-panel .check {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: start;
-  gap: 0.5em;
-  margin-top: 0.4em;
-  font-size: 0.92em;
-}
-.account-panel .check input {
-  width: 1.3em;
-  height: 1.3em;
-  margin: 0.05em 0 0;
-  accent-color: #3c7a28;
-}
-.recovery-code {
-  display: grid;
-  justify-items: start;
-  gap: 0.4em;
-  margin-bottom: 0.5em;
-}
-.recovery-code textarea {
-  box-sizing: border-box;
-  width: 100%;
-  resize: none;
-  font: inherit;
-  font-size: 1.15em;
-  letter-spacing: 0.05em;
-  overflow-wrap: anywhere;
-  color: #fff;
-  background: #373737;
-  border: 2px solid #000;
-  padding: 0.2em 0.4em;
-}
-.recovery-copy-status {
-  min-height: 1.2em;
-}
 .menu-legal {
   display: flex;
   flex-wrap: wrap;
@@ -1250,17 +1008,12 @@ td em.down {
   margin: 0.9em 0 0;
   font-size: 0.85em;
 }
-.account-panel .menu-legal {
-  justify-content: flex-start;
-  margin: 0.2em 0 0;
-}
 .loadout label {
   display: grid;
   gap: 0.15em;
   font-size: 0.92em;
 }
-.loadout select,
-.account-panel input {
+.loadout select {
   width: 100%;
   min-width: 0;
   font: inherit;
@@ -1268,24 +1021,6 @@ td em.down {
   background: #373737;
   border: 2px solid #000;
   padding: 0.1em 0.3em;
-}
-.account-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 0.5em;
-}
-.account-actions button {
-  flex: 1;
-}
-.account-panel > button:not(.primary) {
-  font-size: 0.85em;
-  padding: 0.1em 0.5em;
-}
-.account-status {
-  grid-column: 1 / -1;
-  min-height: 1.2em;
-  color: #5f2020;
-  overflow-wrap: anywhere;
 }
 .settings-panel {
   width: min(calc(var(--u) * 650), 94cqw);
@@ -1466,12 +1201,10 @@ td em.down {
     line-height: 44px;
     padding-inline: 0.4em;
   }
-  .account-panel .check,
   .settings-body .check {
     min-height: 44px;
     align-items: center;
   }
-  .account-panel .check input,
   .settings-body input[type='checkbox'] {
     width: 28px;
     height: 28px;

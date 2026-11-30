@@ -54,6 +54,7 @@
 
   <build>
     <finalName>backend</finalName>
+    <testSourceDirectory>${project.basedir}/../tests/backend</testSourceDirectory>
     <plugins>
       <plugin>
         <groupId>org.springframework.boot</groupId>

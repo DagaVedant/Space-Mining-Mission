@@ -30,18 +30,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
-        working-directory: frontend
       - run: npm run lint
-        working-directory: frontend
       - run: npm test
-        working-directory: frontend
-      # the API address is optional for offline play and local-only builds
       - run: npm run build
-        working-directory: frontend
-        env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
       - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v5
       - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -88,7 +81,7 @@ jobs:
         with:
           node-version: 22
       - name: Test the smoke check
-        run: node --test scripts/smoke.test.mjs
+        run: node --test tests/scripts/smoke.test.mjs
       - name: Start the built backend
         working-directory: backend
         env:
@@ -110,7 +103,7 @@ jobs:
           tail -n 60 backend.log
           exit 1
       - name: End-to-end test against the built backend
-        run: node scripts/e2e.mjs http://127.0.0.1:3001
+        run: node scripts/backend-check.mjs http://127.0.0.1:3001
       - name: Backend log
         if: failure()
         run: tail -n 100 backend/backend.log || true
@@ -145,15 +138,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install frontend deps for push audit
         if: github.event_name == 'push'
         run: npm ci
-        working-directory: frontend
       - name: Audit production npm dependencies on push
         if: github.event_name == 'push'
         run: npm audit --omit=dev --audit-level=high
-        working-directory: frontend
 
   # A failed scan shows as a red check but does not hold back the site: the scans find problems, the tests decide
   # whether the build is good. A separate job: deploying in the same one often could not find the artifact.
@@ -191,4 +182,3 @@ jobs:
         env:
           SITE_URL: ${{ needs.deploy.outputs.page_url }}
           API_LIVE_URL: ${{ vars.API_LIVE_URL }}
-          API_BASE_URL: ${{ vars.VITE_API_URL }}

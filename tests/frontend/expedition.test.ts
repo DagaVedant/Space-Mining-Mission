@@ -9,8 +9,8 @@ import {
   companyCost,
   newCompany,
   normalizeCompany,
-} from '../src/company';
-import { newSave, normalizeSave, statsFor } from '../src/progress';
+} from '../../frontend/src/company';
+import { newSave, normalizeSave, statsFor } from '../../frontend/src/progress';
 import {
   PERKS,
   applyPerks,
@@ -21,7 +21,7 @@ import {
   newRun,
   normalizeRun,
   perkOffer,
-} from '../src/run';
+} from '../../frontend/src/run';
 
 const HOUR = 3_600_000;
 

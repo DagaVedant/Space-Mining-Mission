@@ -39,6 +39,7 @@ lerna-debug.log*
 *.local
 .agents/
 skills-lock.json
+.vercel/
 
 # IDE and editor files
 .idea/

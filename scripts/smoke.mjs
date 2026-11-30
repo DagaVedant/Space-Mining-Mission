@@ -147,7 +147,7 @@ async function main() {
   const { site, api } = targets(process.env);
   if (!site && !api) {
     const message =
-      "Nothing to check: set SITE_URL and API_LIVE_URL (or API_BASE_URL, which the VITE_API_URL repository variable provides).";
+      "Nothing to check: set SITE_URL and/or API_LIVE_URL (or API_BASE_URL).";
     console.log(`NOTHING CHECKED. ${message}`);
     if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Smoke test checked nothing::${message}`);
     return;

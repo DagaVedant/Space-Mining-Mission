@@ -25,6 +25,7 @@ Without Docker, against any Postgres (Java 21 and Maven):
 The tests need no network: the breached-password check is switched off for the server tests (`BREACH_CHECK=off`) and
 is tested against a local stand-in for the range API. They use random names in the database they are given, and
 `MigrationsTest` works in private schemas it drops again.
+The backend tests are in `../tests/backend`; Maven compiles them from that directory.
 
 | Test class | What it covers |
 | --- | --- |
@@ -90,7 +91,7 @@ There is no email. The password reset method is a one-time **recovery code**.
   next successful login (only if the stored hash did not change in the meantime).
 - At most 2 hashes run at the same time (about 19 MiB each, the container has 512 MB); a request that cannot get a
   slot within 5 s answers `503` with code `busy`. At most 6 requests wait for a slot; a seventh gets the `503` at
-  once. (At 0.1 CPU a hash takes about 0.8 s, so the server does roughly one sign-in a second; see `docs/capacity.md`.)
+  once. (At 0.1 CPU a hash takes about 0.8 s, so the server does roughly one sign-in a second.)
 - A username that does not exist costs the same Argon2id check as a wrong password and gets the same answer, so
   neither the response nor its time tells which usernames exist. (Registration still answers `409` for a taken name.)
 - Recovery code: 20 random characters (100 bits) from an alphabet without look-alikes, shown as `XXXXX-XXXXX-XXXXX-XXXXX`,

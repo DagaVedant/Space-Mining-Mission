@@ -22,7 +22,5 @@
     "noFallthroughCasesInSwitch": true,
     "strict": true
   },
-  "include": [
-    "src"
-  ]
+  "include": ["frontend/src"]
 }

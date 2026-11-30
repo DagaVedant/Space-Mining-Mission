@@ -1,21 +1,24 @@
 #!/usr/bin/env node
-// End-to-end test of the real server over HTTP: register, cloud save, password recovery and account deletion.
+// End-to-end and load checks of the real server over HTTP.
 //
-//   node scripts/e2e.mjs [http://127.0.0.1:3001]        (or set E2E_BASE_URL)
+//   node scripts/backend-check.mjs [http://127.0.0.1:3001] [--load] [--users 10] [--seconds 30] [--think-ms 500]
 //
-// It creates throw-away accounts and deletes them again. It REFUSES any base URL that is not this machine
-// (localhost, 127.x.x.x or ::1): it registers accounts and sends passwords, which must never go to a live service.
-// Start the server for it with BREACH_CHECK=off (no outside network call) and AUTH_LIMIT_PER_MINUTE=200
-// (this test makes about 20 sign-in style requests from one address; the default is 12 a minute).
+// Default: end-to-end account, save, recovery and deletion checks. Use --load to simulate players instead.
+// Both modes create throw-away accounts, delete them again and REFUSE any base URL that is not this machine
+// (localhost, 127.x.x.x or ::1). Start the server with BREACH_CHECK=off. The end-to-end test needs
+// AUTH_LIMIT_PER_MINUTE=200; load mode needs AUTH_LIMIT_PER_MINUTE, HEALTH_LIMIT_PER_MINUTE and
+// SAVE_LIMIT_PER_MINUTE set high enough for the chosen request rate.
 import { randomBytes } from "node:crypto";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 const TIMEOUT_MS = 15_000;
 const DEADLINE_MS = 120_000;
+const LOAD_REQUEST_TIMEOUT_MS = 20_000;
+const LOAD_SETUP_TIMEOUT_MS = 120_000;
 
 /** Returns the URL without a trailing slash, or throws when it is not a local address. */
-export function localBaseUrl(value) {
+function localBaseUrl(value) {
   let url;
   try {
     url = new URL(value);
@@ -77,7 +80,7 @@ function makeClient(base) {
   return { call };
 }
 
-export function validSave() {
+function validSave() {
   return {
     v: 5,
     money: 120,
@@ -92,7 +95,7 @@ export function validSave() {
   };
 }
 
-async function main() {
+async function runE2E() {
   const base = localBaseUrl(process.argv[2] ?? process.env.E2E_BASE_URL ?? "http://127.0.0.1:3001");
   console.log(`End-to-end test against ${base}`);
   const { call } = makeClient(base);
@@ -185,20 +188,198 @@ async function main() {
   }
 }
 
+function parseLoadOptions(argv) {
+  const options = { users: 10, seconds: 30, thinkMs: 500, url: process.env.LOAD_BASE_URL ?? "http://127.0.0.1:3001" };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const number = (name) => {
+      const value = Number(argv[i + 1]);
+      if (!Number.isFinite(value) || value < 0) throw new Error(`${name} needs a number`);
+      i += 1;
+      return value;
+    };
+    if (arg === "--users") options.users = Math.max(1, Math.floor(number(arg)));
+    else if (arg === "--seconds") options.seconds = Math.max(1, number(arg));
+    else if (arg === "--think-ms") options.thinkMs = number(arg);
+    else if (arg.startsWith("--")) throw new Error(`Unknown option: ${arg}`);
+    else options.url = arg;
+  }
+  return options;
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const stats = new Map();
+
+function record(route, ms, outcome) {
+  let entry = stats.get(route);
+  if (!entry) stats.set(route, (entry = { times: [], rejected: 0, errors: 0, statuses: {} }));
+  entry.times.push(ms);
+  entry.statuses[outcome] = (entry.statuses[outcome] ?? 0) + 1;
+  if (outcome === "429") entry.rejected += 1;
+  else if (!/^[23]/.test(outcome) && outcome !== "409") entry.errors += 1;
+}
+
+async function loadRequest(base, route, method, path, { token, body } = {}) {
+  const started = performance.now();
+  try {
+    const response = await fetch(base + path, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(LOAD_REQUEST_TIMEOUT_MS),
+    });
+    const text = await response.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      // Non-JSON responses are recorded by status.
+    }
+    record(route, performance.now() - started, String(response.status));
+    return { status: response.status, json };
+  } catch (error) {
+    const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+    record(route, performance.now() - started, timedOut ? "timeout" : `network:${error?.cause?.code ?? "error"}`);
+    return { status: 0, json: null };
+  }
+}
+
+async function runPlayer(base, account, endAt, thinkMs) {
+  while (performance.now() < endAt) {
+    const roll = Math.random();
+    if (roll < 0.15) {
+      const reply = await loadRequest(base, "POST /api/auth/login", "POST", "/api/auth/login", {
+        body: { username: account.username, password: account.password },
+      });
+      if (reply.status === 200 && reply.json?.token) account.token = reply.json.token;
+    } else if (roll < 0.35) {
+      await loadRequest(base, "GET /api/health", "GET", "/api/health");
+    } else if (roll < 0.65) {
+      await loadRequest(base, "GET /api/save", "GET", "/api/save", { token: account.token });
+    } else {
+      const reply = await loadRequest(base, "PUT /api/save", "PUT", "/api/save", {
+        token: account.token,
+        body: { save: { ...validSave(), money: Math.floor(Math.random() * 1000) }, revision: account.revision },
+      });
+      if (reply.status === 200 || reply.status === 409) account.revision = reply.json?.revision ?? account.revision;
+    }
+    if (thinkMs > 0) await delay(thinkMs * (0.5 + Math.random()));
+  }
+}
+
+function percentile(values, p) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
+}
+
+function printReport(elapsedSeconds) {
+  const rows = [...stats.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const pad = (value, width) => String(value).padStart(width);
+  console.log(`\n${"route".padEnd(26)}${pad("count", 7)}${pad("errors", 8)}${pad("429", 6)}${pad("p50", 8)}${pad("p95", 8)}${pad("p99", 8)}${pad("max", 8)}  statuses`);
+  let total = 0;
+  let errors = 0;
+  for (const [route, entry] of rows) {
+    total += entry.times.length;
+    errors += entry.errors;
+    const round = (value) => Math.round(value);
+    console.log(
+      `${route.padEnd(26)}${pad(entry.times.length, 7)}${pad(entry.errors, 8)}${pad(entry.rejected, 6)}` +
+        `${pad(round(percentile(entry.times, 50)), 8)}${pad(round(percentile(entry.times, 95)), 8)}` +
+        `${pad(round(percentile(entry.times, 99)), 8)}${pad(round(Math.max(...entry.times)), 8)}  ${JSON.stringify(entry.statuses)}`,
+    );
+  }
+  console.log(`\n${total} requests in ${elapsedSeconds.toFixed(1)} s (${(total / elapsedSeconds).toFixed(1)} per second), ${errors} errors. Times are in milliseconds.`);
+  return errors;
+}
+
+async function runLoad(argv) {
+  const options = parseLoadOptions(argv);
+  const base = localBaseUrl(options.url);
+  console.log(`Load test against ${base}: ${options.users} players, ${options.seconds} s, think time ${options.thinkMs} ms`);
+  const run = randomBytes(4).toString("hex");
+  const accounts = [];
+  let errors = 0;
+  const setupDeadline = performance.now() + LOAD_SETUP_TIMEOUT_MS;
+
+  try {
+    const live = await loadRequest(base, "setup GET /api/live", "GET", "/api/live");
+    if (live.status !== 200) throw new Error(`GET /api/live answered ${live.status}. Is the server running?`);
+    for (let i = 0; i < options.users; i += 1) {
+      if (performance.now() > setupDeadline) throw new Error("Creating the accounts took too long.");
+      const account = { username: `load_${run}_${i}`, password: `slate river ${randomBytes(3).toString("hex")} anchor` };
+      const reply = await loadRequest(base, "setup POST /api/auth/register", "POST", "/api/auth/register", {
+        body: { username: account.username, password: account.password, accepted: true },
+      });
+      if (reply.status === 429) throw new Error("429 while creating accounts: start the server with AUTH_LIMIT_PER_MINUTE=100000 for this test.");
+      if (reply.status !== 200 || !reply.json?.token) throw new Error(`register answered ${reply.status}`);
+      account.token = reply.json.token;
+      accounts.push(account);
+      const saved = await loadRequest(base, "setup PUT /api/save", "PUT", "/api/save", {
+        token: account.token,
+        body: { save: validSave(), revision: 0 },
+      });
+      account.revision = saved.json?.revision ?? 1;
+    }
+    const setup = new Map(stats);
+    stats.clear();
+    const started = performance.now();
+    const endAt = started + options.seconds * 1000;
+    await Promise.all(accounts.map((account) => runPlayer(base, account, endAt, options.thinkMs)));
+    errors = printReport((performance.now() - started) / 1000);
+    console.log("\nSetup (not part of the figures above):");
+    for (const [route, entry] of setup) {
+      console.log(`  ${route}: ${entry.times.length} requests, p50 ${Math.round(percentile(entry.times, 50))} ms, max ${Math.round(Math.max(...entry.times))} ms, ${JSON.stringify(entry.statuses)}`);
+    }
+  } finally {
+    let left = 0;
+    for (const account of accounts) {
+      const login = await loadRequest(base, "cleanup login", "POST", "/api/auth/login", {
+        body: { username: account.username, password: account.password },
+      });
+      const gone = login.json?.token
+        ? await loadRequest(base, "cleanup delete", "DELETE", "/api/account", {
+            token: login.json.token,
+            body: { password: account.password },
+          })
+        : login;
+      if (gone.status !== 204) left += 1;
+    }
+    if (left > 0) console.log(`Could not delete ${left} of ${accounts.length} load accounts (names start with load_${run}_).`);
+    else if (accounts.length > 0) console.log(`Deleted ${accounts.length} load accounts.`);
+  }
+  if (errors > 0) process.exitCode = 1;
+}
+
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const timer = setTimeout(() => {
-    console.error(`FAIL e2e took longer than ${DEADLINE_MS / 1000} seconds`);
-    process.exit(2);
-  }, DEADLINE_MS);
-  main()
-    .catch((error) => {
-      console.error(`FAIL ${error.message}`);
-      failures.push(error.message);
-    })
-    .finally(() => {
-      clearTimeout(timer);
-      console.log(failures.length === 0 ? "\nE2E OK" : `\nE2E FAILED: ${failures.length} problem(s)`);
-      process.exit(failures.length === 0 ? 0 : 1);
+  if (process.argv.includes("--load")) {
+    const timer = setTimeout(() => {
+      console.error("Load test stopped: hard time limit reached.");
+      process.exit(2);
+    }, 30 * 60_000);
+    timer.unref();
+    runLoad(process.argv.slice(2).filter((arg) => arg !== "--load")).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
     });
+  } else {
+    const timer = setTimeout(() => {
+      console.error(`FAIL e2e took longer than ${DEADLINE_MS / 1000} seconds`);
+      process.exit(2);
+    }, DEADLINE_MS);
+    runE2E()
+      .catch((error) => {
+        console.error(`FAIL ${error.message}`);
+        failures.push(error.message);
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        console.log(failures.length === 0 ? "\nE2E OK" : `\nE2E FAILED: ${failures.length} problem(s)`);
+        process.exit(failures.length === 0 ? 0 : 1);
+      });
+  }
 }

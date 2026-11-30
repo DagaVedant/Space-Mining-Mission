@@ -6,7 +6,7 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Privacy Policy - Asteroid Breaker</title>
-    <meta name="description" content="What Asteroid Breaker stores, who receives it, how long it is kept and how to delete it." />
+    <meta name="description" content="What Asteroid Breaker stores in your browser and how to clear it." />
     <link rel="canonical" href="https://dagavedant.github.io/Space-Mining-Mission/privacy.html" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <style>
@@ -32,25 +32,8 @@
         <a href="https://github.com/DagaVedant/Space-Mining-Mission">DagaVedant/Space-Mining-Mission</a>. This page explains what the game
         stores, who receives it, how long it is kept and how you can delete it. It describes the code as it is published; it is not legal advice.</p>
 
-      <h2>Playing without an account</h2>
-      <p>You can play the campaign and the AI mode without an account. Nothing about you is sent to our server then: your progress and settings stay in your browser.</p>
-
-      <h2>What we store if you create an account</h2>
-      <ul>
-        <li><b>Username.</b> Used to identify your account.</li>
-        <li><b>Password, as a hash only.</b> The server keeps a salted Argon2id hash and never stores the password itself. An account made before this was introduced keeps an older scrypt hash until its next sign-in, when it is replaced.</li>
-        <li><b>Recovery code, as a hash only.</b> It is shown to you once and lets you reset a forgotten password. There is no email address and no email reset.</li>
-        <li><b>Sessions.</b> When you sign in your browser receives a random token; the server stores only a SHA-256 hash of it, your account id and its expiry time.</li>
-        <li><b>Cloud save.</b> Your game progress, so it follows you to other devices, with a revision number and the time of the last change.</li>
-        <li><b>Account creation date.</b> The date and time your account was created.</li>
-      </ul>
-      <p>We do not ask for your name, email address, phone number or location. When you create an account you tick a box to say you are 13 or older and agree to the Terms and this policy; the server requires the box to be ticked but does not store your answer.</p>
-
-      <h2>What the server sees but does not store</h2>
-      <ul>
-        <li><b>Your IP address, and the username you type when you sign in.</b> The server keeps them in memory, never in the database, to count requests and failed sign-ins and to refuse a client that sends too many. It keeps one counter per IP address for requests, health checks, password resets and unknown session tokens, and one counter per username for failed sign-ins and failed password resets (also for a username that has no account). Each counter has the time its window ends: one minute for the request counters, 15 minutes for failed sign-ins and 60 minutes for password resets. Cloud saves are limited with a counter for your account id.</li>
-        <li><b>Server log lines.</b> The server writes one line per request with the method, the path, the result code and how long it took, plus a short summary of request counts every minute. These lines contain no username, IP address, password, recovery code or session token. Render keeps them as part of its logs.</li>
-      </ul>
+      <h2>What the game stores</h2>
+      <p>The game does not have account sign-in and does not send game progress or settings to a game server. It stores the following in your browser's local storage:</p>
 
       <h2>Cookies and storage in your browser</h2>
       <p>The game sets <b>no cookies</b> and uses <b>no analytics, advertising or tracking</b> of any kind. It keeps these entries in your browser's local storage:</p>
@@ -58,52 +41,40 @@
         <tr><th>Key</th><th>What it holds</th></tr>
         <tr><td><code>rockbreaker-save-v2</code></td><td>Your campaign save.</td></tr>
         <tr><td><code>asteroid-breaker-settings-v1</code></td><td>Your settings and key bindings.</td></tr>
-        <tr><td><code>rockbreaker-account-v1</code></td><td>Only when signed in: your session token, username, account id, the cloud save revision and whether a password change is required.</td></tr>
-        <tr><td><code>rockbreaker-cloud-owner-v1</code></td><td>The id of the account that last synced the save in this browser, so one account's save never overwrites another's.</td></tr>
       </table>
-      <p>Signing out removes the session entry. Deleting your account removes the session, the owner entry and the local save. You can clear all of them at any time in your browser's site settings.</p>
+      <p>Older versions of the game may have left account-related entries in local storage. The current game does not read or use them; you can remove them with the rest of the site's data in your browser settings.</p>
 
       <h2>Who receives data</h2>
       <ul>
         <li><b>GitHub Pages</b> (GitHub, Inc.) hosts the game's web pages. It receives the usual request data, such as your IP address and browser type, when you load the site.</li>
-        <li><b>Render</b> (Render Services, Inc.) runs the game server. All account and save requests go through it, and it keeps request logs.</li>
-        <li><b>Neon</b> (provisioned through Vercel) hosts the database that holds the account data listed above.</li>
-        <li><b>Have I Been Pwned</b> (Pwned Passwords range API): when you choose a new password, the server sends only the first 5 characters of the password's SHA-1 hash to check it against known data breaches. Neither the password nor its full hash is sent, and the request comes from our server, so your own IP address is not passed on. If the service does not answer in time, the password is accepted without the check.</li>
       </ul>
-      <p>These providers may process data in the United States or other countries under their own privacy policies. The game loads no fonts, scripts or images from other sites. We do not sell or share data with anyone else.</p>
+      <p>GitHub may process this request data under its own privacy policy. The game loads no fonts, scripts or images from other sites. We do not sell or share data with anyone else.</p>
 
       <h2>How long data is kept</h2>
       <ul>
-        <li>Account, recovery code hash and cloud save: until you delete your account.</li>
-        <li>Sessions: a session stops working when you sign out, use "Sign out everywhere", change or reset your password, or after 30 days. The server deletes expired session rows from the database about a minute after it starts and then once an hour while it runs, so an expired row can remain for up to an hour (longer if the server is asleep).</li>
-        <li>IP addresses and usernames in rate-limit counters: in server memory only, never in the database. The server is kept awake all month, so it does not clear them by going to sleep. A counter is deleted by a sweep that runs when a request reaches that kind of counter, at most once per window length, so it is gone by the first sweep after its window ends: within two window lengths of its last use while requests keep coming (about 2 minutes for the request counters, 30 minutes for failed sign-ins, 2 hours for password resets). If no request comes, entries stay until the next request, or until the server restarts or is redeployed, which clears all of them at once. Each kind of counter holds at most 20,000 entries; when it is full, expired entries are dropped first and then all of them.</li>
-        <li>Hosting request logs, and any database backups or history the database host keeps: as long as GitHub, Render and Neon keep them under their own policies. The game does not make its own backups, so deleted data may remain in a provider's backup for a while.</li>
-        <li>Browser storage: until you sign out, delete your account or clear it yourself.</li>
+        <li>Browser storage: until you clear it in your browser settings.</li>
+        <li>GitHub Pages request data: according to GitHub's retention policies.</li>
       </ul>
 
-      <h2>Deleting your account</h2>
-      <p>Open <b>Account</b> in the game menu, enter your password, type DELETE and confirm. This permanently deletes your account, sessions, recovery code and cloud save from the database, and removes the game data kept in that browser. It cannot be undone.</p>
-      <p>If you can no longer sign in and have lost your recovery code, open an issue (see Contact) without posting any password or code, and we will work out with you how to confirm the account is yours.</p>
+      <h2>Clearing local data</h2>
+      <p>Use your browser's site settings to clear local storage for this site. This removes your campaign save and settings from this browser. Starting a new campaign replaces your campaign save but keeps Company progress.</p>
 
       <h2>Why we use your data</h2>
-      <p>Only to run the game. The account, session and cloud save are needed to give you an account and keep your progress. The in-memory counters in this policy are used only to keep the server working for everyone by refusing abusive traffic. Nothing is used for advertising, profiling or analytics, and nothing is sold.</p>
+      <p>Local storage is used only to save your progress and settings between visits. Nothing is used for advertising, profiling or analytics, and nothing is sold.</p>
 
       <h2>Your rights</h2>
       <p>Depending on where you live, data protection law may give you these rights over the data we hold about you. This is what we can do for each, in practice:</p>
       <ul>
-        <li><b>Access.</b> Your username and cloud save are visible to you in the game. You can ask for a copy of your account creation date.</li>
-        <li><b>Correction.</b> You can change your password and your save yourself. A username cannot be renamed; if you want a different one, you can create a new account and delete the old one. If anything else we hold about you is wrong, ask and we will correct it.</li>
-        <li><b>Deletion.</b> You can delete your account yourself, at any time, as described above.</li>
-        <li><b>Objection.</b> You can object to our use of your data. We will consider every request. The short-lived counters that protect the server cannot be switched off for one person while the server still runs, so if you object to those, the way to stop them is not to use the online features.</li>
+        <li><b>Access and deletion.</b> Game progress and settings are stored in your browser and can be viewed or cleared through your browser's site settings.</li>
         <li><b>Complaint.</b> You have the right to complain to the data protection regulator in the country where you live or work.</li>
       </ul>
-      <p>To make a request, open an issue (see Contact). Issues are public, so never post a password, recovery code or session token. We hold no email address or other way to reach you, so we answer on the issue, and before we share or change anything about an account we will ask you to prove it is yours in a way that does not mean posting a secret. This is a small free project and we answer as soon as we can; we cannot promise a fixed time.</p>
+      <p>For questions, open an issue (see Contact). Issues are public, so do not post private information there.</p>
 
       <h2>Children</h2>
-      <p>The game is not directed at children under 13, and you must be 13 or older to create an account. If you believe a child under 13 has created an account, contact us and we will delete it.</p>
+      <p>The game is not directed at children under 13.</p>
 
       <h2>Security</h2>
-      <p>Passwords, recovery codes and session tokens are stored only as hashes, all traffic uses HTTPS, and changing or resetting your password signs out every other session. No system is perfectly secure, so use a password you do not use anywhere else.</p>
+      <p>Progress and settings are stored by your browser on your device. Anyone with access to this browser profile may be able to access or change them.</p>
 
       <h2>Changes</h2>
       <p>If this policy changes, the new version is published on this page with a new date.</p>
@@ -111,7 +82,7 @@
       <h2>Contact</h2>
       <p>For questions or data requests, open an issue at
         <a href="https://github.com/DagaVedant/Space-Mining-Mission/issues">github.com/DagaVedant/Space-Mining-Mission/issues</a>.
-        Issues are public, so never post a password or recovery code there.</p>
+        Issues are public, so do not post private information there.</p>
       <p>See also the <a href="./terms.html">Terms of Service</a>.</p>
     </main>
   </body>

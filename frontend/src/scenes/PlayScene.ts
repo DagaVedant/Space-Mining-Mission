@@ -295,8 +295,6 @@ export class PlayScene extends Phaser.Scene {
   private hazardWarnings = 0;
   private flashMsg: { text: string; kind: 'warn' | 'danger' | 'good'; t: number } | null = null;
   private deadBanner = false;
-  private cloudErrorHandler = (): void => hud.toast('Cloud sync failed; your local save is still available.', 'bad');
-  private cloudUpdateHandler = (): void => hud.toast('A newer cloud save was synchronized.', 'info');
   private settingsUpdateHandler = (): void => {
     this.settings = loadSettings();
     applyGameSettings(this.settings);
@@ -410,16 +408,12 @@ export class PlayScene extends Phaser.Scene {
     window.addEventListener('keydown', this.keyHandler);
     window.addEventListener('blur', this.blurHandler);
     window.addEventListener('asteroid-breaker-settings-changed', this.settingsUpdateHandler);
-    window.addEventListener('rockbreaker-cloud-save-error', this.cloudErrorHandler);
-    window.addEventListener('rockbreaker-cloud-save-updated', this.cloudUpdateHandler);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       // captures are global and outlive the scene, which would stop these keys typing in the menu
       kb.clearCaptures();
       window.removeEventListener('keydown', this.keyHandler);
       window.removeEventListener('blur', this.blurHandler);
       window.removeEventListener('asteroid-breaker-settings-changed', this.settingsUpdateHandler);
-      window.removeEventListener('rockbreaker-cloud-save-error', this.cloudErrorHandler);
-      window.removeEventListener('rockbreaker-cloud-save-updated', this.cloudUpdateHandler);
       document.getElementById('discovery-log')?.removeEventListener('click', this.discoveryLogHandler);
       closeShop();
       closeOverlay();

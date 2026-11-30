@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PIRATE_TYPES, hitsShield, pickPirate, rollElite } from '../src/enemies';
-import { Streak, damageAfterArmor, entryAngle, rollKind, streakBonus } from '../src/rocks';
+import { PIRATE_TYPES, hitsShield, pickPirate, rollElite } from '../../frontend/src/enemies';
+import { Streak, damageAfterArmor, entryAngle, rollKind, streakBonus } from '../../frontend/src/rocks';
 
 describe('special rocks', () => {
   it('keeps the first sector plain unless an objective asks for them', () => {

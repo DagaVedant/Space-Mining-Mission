@@ -1,6 +1,4 @@
-import type { NetworkState } from './cloud';
-
-const OFFLINE = 'You are offline. The campaign still plays; online features return when you reconnect.';
+const OFFLINE = 'You are offline. Your campaign continues to play and save in this browser.';
 const CRASHED = 'Something went wrong in the game. Reload to continue; your saved progress is kept.';
 
 let menuReady = false;
@@ -76,10 +74,6 @@ export function installErrorScreen(): void {
   window.addEventListener('offline', () => setNetwork(OFFLINE));
   window.addEventListener('online', () => setNetwork(''));
   if (!navigator.onLine) setNetwork(OFFLINE);
-  window.addEventListener('rockbreaker-network-status', (event) => {
-    const detail = (event as CustomEvent<{ state: NetworkState; message: string }>).detail;
-    setNetwork(detail.state === 'idle' && !navigator.onLine ? OFFLINE : detail.message);
-  });
   // captured on this page only; nothing is reported to any server
   window.addEventListener('error', (event) => {
     if (ignorableError(event.error, event.message)) return;
