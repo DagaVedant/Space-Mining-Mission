@@ -45,3 +45,11 @@ docker compose up --build
 See [`backend/README.md`](backend/README.md) for configuration, tests, and non-Docker setup.
 
 The frontend deploys to GitHub Pages when changes are pushed to `main`. Render deployment for the standalone backend is configured in [`render.yaml`](render.yaml).
+
+### Account security
+
+The standalone backend uses 15-character minimum passwords and Argon2id password hashes. New passwords are checked against
+username and game-name context, a built-in list of common passwords and keyboard/number patterns, and the Have I Been
+Pwned range API. Only a SHA-1 prefix leaves the server when checking a breach; a breach-service outage fails open.
+
+Accounts also support one-time recovery codes, session expiration, forced password changes, and account deletion.
