@@ -1,12 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DISCOVERY_SITES, ORE_IDS, SECTORS, UPGRADES } from '../../frontend/src/data';
+import { DISCOVERY_SITES, ORE_IDS, SECTORS, UPGRADE_GROWTH, UPGRADES } from '../../frontend/src/data';
 import { createMarket, stepMarket } from '../../frontend/src/market';
 import {
   addEarnings,
-  buyUpgrade,
   CAMPAIGN_SHIPS,
   campaignOver,
-  loseShip,
   restartCampaign,
   campaignObjectiveComplete,
   campaignRequirementsMet,
@@ -53,8 +52,7 @@ describe('upgrades', () => {
     for (const u of UPGRADES) expect(upgradeCost(u.id, 3)).toBeGreaterThan(upgradeCost(u.id, 0));
     const s = newSave();
     const before = statsFor(s.levels);
-    s.money = 100000;
-    expect(buyUpgrade(s, 'cannon')).toBe(true);
+    s.levels.cannon = 1;
     expect(statsFor(s.levels).damage).toBeGreaterThan(before.damage);
   });
   it('prices the full tree close to the campaign earnings', () => {
@@ -64,20 +62,26 @@ describe('upgrades', () => {
     expect(total).toBeGreaterThan(quotas * 0.8);
     expect(total).toBeLessThan(quotas);
   });
-  it('enforces max level and funds', () => {
+  it('offers a purchase only with enough money and below the top level', () => {
     const s = newSave();
     expect(canBuyUpgrade(s, 'hull')).toBe(false);
     s.money = 1e9;
-    for (let i = 0; i < 10; i++) buyUpgrade(s, 'hull');
-    expect(s.levels.hull).toBe(5);
+    expect(canBuyUpgrade(s, 'hull')).toBe(true);
+    s.levels.hull = 5;
+    expect(canBuyUpgrade(s, 'hull')).toBe(false);
+  });
+  // the shop shows these prices, but UpgradeShop.java charges them
+  it('shows the same prices the Java server charges', () => {
+    const java = readFileSync('backend/src/main/java/asteroidbreaker/UpgradeShop.java', 'utf8');
+    const charged = [...java.matchAll(/Map\.entry\("(\w+)", (\d+)\)/g)].map((m) => [m[1], Number(m[2])]);
+    expect(Object.fromEntries(charged)).toEqual(Object.fromEntries(UPGRADES.map((u) => [u.id, u.baseCost])));
+    expect(java).toContain(`GROWTH = ${UPGRADE_GROWTH};`);
+    expect(UPGRADES.every((u) => u.max === 5)).toBe(true);
   });
   it('adds working shield, scanner and refinery stats', () => {
     const s = newSave();
     const base = statsFor(s.levels);
-    s.money = 100000;
-    expect(buyUpgrade(s, 'shield')).toBe(true);
-    expect(buyUpgrade(s, 'scanner')).toBe(true);
-    expect(buyUpgrade(s, 'refinery')).toBe(true);
+    s.levels.shield = s.levels.scanner = s.levels.refinery = 1;
     const upgraded = statsFor(s.levels);
     expect(upgraded.shieldMax).toBeGreaterThan(base.shieldMax);
     expect(upgraded.magnet).toBeGreaterThan(base.magnet);
@@ -86,9 +90,7 @@ describe('upgrades', () => {
   it('adds hull regeneration and sprint recharge upgrades', () => {
     const save = newSave();
     const base = statsFor(save.levels);
-    save.money = 100000;
-    expect(buyUpgrade(save, 'repair')).toBe(true);
-    expect(buyUpgrade(save, 'sprint')).toBe(true);
+    save.levels.repair = save.levels.sprint = 1;
     const upgraded = statsFor(save.levels);
     expect(upgraded.hullRegen).toBeGreaterThan(base.hullRegen);
     expect(upgraded.sprintRegen).toBeGreaterThan(base.sprintRegen);
@@ -248,21 +250,13 @@ describe('save', () => {
 });
 
 describe('campaign ship limit', () => {
-  it('ends the campaign on the third lost ship and not before', () => {
+  it('is over with no ships left, unless the campaign was won', () => {
     const save = newSave();
     expect(save.ships).toBe(CAMPAIGN_SHIPS);
-    expect(loseShip(save)).toBe(2);
-    expect(loseShip(save)).toBe(1);
     expect(campaignOver(save)).toBe(false);
-    expect(loseShip(save)).toBe(0);
+    save.ships = 0;
     expect(campaignOver(save)).toBe(true);
-    expect(loseShip(save)).toBe(0);
-  });
-
-  it('stops counting once the campaign is won', () => {
-    const save = { ...newSave(), won: true, ships: 1 };
-    expect(loseShip(save)).toBe(1);
-    expect(campaignOver(save)).toBe(false);
+    expect(campaignOver({ ...save, won: true })).toBe(false);
   });
 
   it('repairs missing or impossible ship counts and keeps a finished campaign finished', () => {

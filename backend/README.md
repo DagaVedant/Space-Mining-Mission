@@ -111,6 +111,9 @@ Routes (errors are `{"error": "...", "code": "..."}`):
 | `POST /api/auth/logout` | `204`, ends this session |
 | `POST /api/auth/logout-all` | `204`, ends every session of the account |
 | `DELETE /api/account` `{password}` | `204`, deletes the account (below) |
+| `POST /api/game/sell` `{ore, cargo, prices, multiplier}` | `{payout, sold, message}`; no account, nothing stored |
+| `POST /api/game/buy` `{upgrade, level, money}` | `{bought, cost, level, message}`; no account, nothing stored |
+| `POST /api/game/ship-lost` `{ships, money, won, bossSlain}` | `{ships, fee, gameOver, message}`; no account, nothing stored |
 | `GET /api/live` | `200` without touching the database |
 | `GET /api/health` | `200` after a `SELECT 1`; `503` when the database does not answer; `429` past 60 a minute per client address |
 

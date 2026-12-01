@@ -1,4 +1,7 @@
-/** Origins the game talks to: the page itself. */
+/** The Java game server, the one other origin the game talks to. */
+export const API_ORIGIN = 'https://asteroid-breaker-api.onrender.com';
+
+/** Origins the game talks to: the page itself and the Java server. */
 export function contentSecurityPolicy(): string {
   return [
     "default-src 'self'",
@@ -9,7 +12,7 @@ export function contentSecurityPolicy(): string {
     "img-src 'self' data: blob:",
     "media-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self'",
+    `connect-src 'self' ${API_ORIGIN}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

@@ -85,12 +85,7 @@ export function newSave(): SaveData {
   return save;
 }
 
-/** Takes a ship after a campaign death and returns how many are left. */
-export function loseShip(save: SaveData): number {
-  if (!save.won && save.ships > 0) save.ships -= 1;
-  return save.ships;
-}
-
+/** Ships are taken away by the Java server (Fleet.java); this only reads the result. */
 export function campaignOver(save: SaveData): boolean {
   return !save.won && save.ships === 0;
 }
@@ -148,6 +143,7 @@ export function statsFor(l: Levels, pilotId: PilotId = 'prospector'): ShipStats 
   };
 }
 
+// For showing prices and greying out buttons. The Java server (UpgradeShop.java) decides each purchase.
 export function upgradeCost(id: UpgradeId, level: number): number {
   const u = UPGRADES.find((x) => x.id === id);
   if (!u) throw new Error(`unknown upgrade ${id}`);
@@ -159,13 +155,6 @@ export function canBuyUpgrade(save: SaveData, id: UpgradeId): boolean {
   if (!u) return false;
   const lvl = save.levels[id];
   return lvl < u.max && save.money >= upgradeCost(id, lvl);
-}
-
-export function buyUpgrade(save: SaveData, id: UpgradeId): boolean {
-  if (!canBuyUpgrade(save, id)) return false;
-  save.money -= upgradeCost(id, save.levels[id]);
-  save.levels[id] += 1;
-  return true;
 }
 
 export function droneUpkeepPerSecond(drones: number): number {

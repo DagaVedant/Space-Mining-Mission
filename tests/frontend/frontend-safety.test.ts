@@ -43,12 +43,12 @@ describe('keyboard aiming', () => {
 });
 
 describe('content security policy', () => {
-  it('keeps connections and scripts to the site itself', () => {
+  it('keeps scripts to the site itself and connections to it and the game server', () => {
     const policy = contentSecurityPolicy();
     expect(policy).toContain("script-src 'self'");
     expect(policy).not.toContain('unsafe-eval');
     expect(policy).toContain("object-src 'none'");
-    expect(policy).toContain("connect-src 'self'");
+    expect(policy).toContain("connect-src 'self' https://asteroid-breaker-api.onrender.com;");
     expect(policy).not.toContain('api.example.com');
   });
 });

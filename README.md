@@ -23,7 +23,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. The game runs without a backend and saves progress locally in this browser.
+Open the local URL printed by Vite. Progress saves locally in this browser. Selling ore, buying upgrades and losing a ship are decided by the Java server, so start it too (see below); `npm run dev` calls it at `http://localhost:3001`, and it accepts the page from `http://localhost:5173`.
 
 Before submitting a change, run:
 
@@ -35,7 +35,15 @@ This runs linting, tests, and a production build. The frontend uses Phaser 3, Ty
 
 ## Backend and deployment
 
-The Java 21 / Spring Boot backend uses Postgres and remains available as a standalone service. The game frontend no longer connects to it. Start it with Docker:
+The Java 21 / Spring Boot backend uses Postgres. The game calls it for three rules, and nothing is stored for them:
+
+| Route | Java class | Rule |
+| --- | --- | --- |
+| `POST /api/game/sell` | `CargoHold` | what a sale of ore pays |
+| `POST /api/game/buy` | `UpgradeShop` | upgrade prices, level limit, enough money |
+| `POST /api/game/ship-lost` | `Fleet` | ships left, salvage fee, game over |
+
+`GameApi` checks the input and calls those classes. If the server cannot be reached, selling and buying ask the player to try again, and a lost ship costs no ship or fee. Start it with Docker:
 
 ```sh
 cd backend
@@ -44,11 +52,11 @@ docker compose up --build
 
 See [`backend/README.md`](backend/README.md) for configuration, tests, and non-Docker setup.
 
-The frontend deploys to GitHub Pages when changes are pushed to `main`. Render deployment for the standalone backend is configured in [`render.yaml`](render.yaml).
+The frontend deploys to GitHub Pages when changes are pushed to `main`. Render deployment for the backend is configured in [`render.yaml`](render.yaml).
 
 ### Account security
 
-The standalone backend uses 15-character minimum passwords and Argon2id password hashes. New passwords are checked against
+The backend also has account routes that the game does not use. They use 15-character minimum passwords and Argon2id password hashes. New passwords are checked against
 username and game-name context, a built-in list of common passwords and keyboard/number patterns, and the Have I Been
 Pwned range API. Only a SHA-1 prefix leaves the server when checking a breach; a breach-service outage fails open.
 

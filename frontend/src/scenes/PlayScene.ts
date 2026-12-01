@@ -20,10 +20,8 @@ import { HOLE_FRAMES, HOLE_SCALE, holeKey } from '../blackhole';
 import { createMarket, priceOf, stepMarket, type MarketState } from '../market';
 import {
   CAMPAIGN_SHIPS,
-  buyUpgrade,
   campaignOver,
   cargoTotal,
-  loseShip,
   persist,
   restartCampaign,
   droneUpkeepPerSecond,
@@ -39,6 +37,7 @@ import {
   type SaveData,
   type ShipStats,
 } from '../progress';
+import { buyAtStation, reportShipLost, sellOre } from '../server';
 import { pickWeighted } from '../rng';
 import {
   applyGameSettings,
@@ -295,6 +294,9 @@ export class PlayScene extends Phaser.Scene {
   private hazardWarnings = 0;
   private flashMsg: { text: string; kind: 'warn' | 'danger' | 'good'; t: number } | null = null;
   private deadBanner = false;
+  /** Goes up whenever the scene starts or stops, so a late server answer cannot change a newer game. */
+  private visit = 0;
+  private stationBusy = false;
   private settingsUpdateHandler = (): void => {
     this.settings = loadSettings();
     applyGameSettings(this.settings);
@@ -364,6 +366,8 @@ export class PlayScene extends Phaser.Scene {
     this.hazardWarnings = 0;
     this.flashMsg = null;
     this.deadBanner = false;
+    this.visit++;
+    this.stationBusy = false;
     this.wells = [];
     this.planets = [];
     this.hull = Math.min(run?.hull ?? this.stats.hullMax, this.stats.hullMax);
@@ -410,6 +414,7 @@ export class PlayScene extends Phaser.Scene {
     window.addEventListener('asteroid-breaker-settings-changed', this.settingsUpdateHandler);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       // captures are global and outlive the scene, which would stop these keys typing in the menu
+      this.visit++;
       kb.clearCaptures();
       window.removeEventListener('keydown', this.keyHandler);
       window.removeEventListener('blur', this.blurHandler);
@@ -1122,20 +1127,34 @@ export class PlayScene extends Phaser.Scene {
       return;
     }
     this.deadBanner = true;
-    // a ship that goes down with the Dreadnought does not count: the campaign is already won
-    const left = this.bossSlain ? this.save.ships : loseShip(this.save);
-    if (campaignOver(this.save)) {
+    void this.recordShipLost(lost);
+  }
+
+  /** The Java server (Fleet.java) decides how many ships are left, the salvage fee and game over. */
+  private async recordShipLost(lost: number): Promise<void> {
+    const visit = this.visit;
+    // the lost cargo is saved at once; shortcut: closing the tab before the server answers keeps the ship
+    this.store();
+    const reply = await reportShipLost(this.save.ships, Math.max(0, this.save.money), this.save.won, this.bossSlain)
+      .catch(() => null);
+    if (visit !== this.visit) return;
+    // won while waiting: a ship that goes down with the Dreadnought does not count
+    if (!reply || (this.save.won && reply.gameOver)) {
+      if (!reply) hud.toast('Station server unreachable: no ship or fee was taken.', 'bad');
+      this.time.delayedCall(2800, () => this.respawn());
+      return;
+    }
+    this.save.ships = reply.ships;
+    if (reply.gameOver) {
       this.modal = true;
       // saved at once, so closing the tab cannot bring the ship back
       this.store();
       this.time.delayedCall(2200, () => this.showGameOver());
       return;
     }
-    const fee = Math.min(this.save.money, Math.round(this.save.money * 0.08 + 25));
-    this.save.money -= fee;
+    this.save.money = Math.max(0, this.save.money - reply.fee);
     this.store();
-    const remaining = this.save.won ? '' : ` ${left} ${left === 1 ? 'ship' : 'ships'} left.`;
-    hud.toast(`Ship lost.${remaining} Salvage crew fee ${money(fee)}${lost ? `, ${lost} ore lost` : ''}.`, 'bad');
+    hud.toast(`${reply.message} Salvage crew fee ${money(reply.fee)}${lost ? `, ${lost} ore lost` : ''}.`, 'bad');
     this.time.delayedCall(2800, () => this.respawn());
   }
 
@@ -1640,6 +1659,61 @@ export class PlayScene extends Phaser.Scene {
     });
   }
 
+  /** One shop request at a time. Returns null if one is already waiting, the server failed or the game moved on. */
+  private async askStation<T>(request: () => Promise<T>): Promise<T | null> {
+    if (this.stationBusy) return null;
+    this.stationBusy = true;
+    const visit = this.visit;
+    try {
+      const reply = await request();
+      return visit === this.visit ? reply : null;
+    } catch {
+      if (visit === this.visit) {
+        sfx.deny();
+        hud.toast('Station server unreachable. Try again in a moment.', 'bad');
+      }
+      return null;
+    } finally {
+      if (visit === this.visit) this.stationBusy = false;
+    }
+  }
+
+  private async sellCargo(ore: OreId | 'all'): Promise<void> {
+    const prices = Object.fromEntries(ORE_IDS.map((o) => [o, priceOf(this.market, o)])) as Record<OreId, number>;
+    const sale = await this.askStation(() => sellOre(ore, this.cargo, prices, this.stats.saleMultiplier));
+    if (!sale || sale.payout <= 0) return;
+    for (const o of ORE_IDS) this.cargo[o] = Math.max(0, this.cargo[o] - (sale.sold[o] ?? 0));
+    this.earn(sale.payout);
+    sfx.sell();
+    hud.toast(sale.message, 'good');
+    this.store();
+  }
+
+  private async buy(id: UpgradeId): Promise<void> {
+    const reply = await this.askStation(() => buyAtStation(id, this.save.levels[id], Math.max(0, this.save.money)));
+    if (!reply) return;
+    // money can be spent on repairs while the answer is on its way
+    if (!reply.bought || this.save.money < reply.cost) {
+      sfx.deny();
+      hud.toast(reply.bought ? 'Not enough money.' : reply.message, 'bad');
+      return;
+    }
+    const oldHull = this.stats.hullMax;
+    const oldFuel = this.stats.fuelMax;
+    const oldShield = this.stats.shieldMax;
+    this.save.money -= reply.cost;
+    this.save.levels[id] = reply.level;
+    this.stats = this.voyage.stats();
+    this.hull += this.stats.hullMax - oldHull;
+    this.fuel += this.stats.fuelMax - oldFuel;
+    this.shield += this.stats.shieldMax - oldShield;
+    this.turretSpr.setVisible(this.save.levels.turret > 0);
+    this.ensureDrones();
+    sfx.buy();
+    hud.toast(`Installed: ${UPGRADES.find((x) => x.id === id)?.name} level ${reply.level}`, 'good');
+    this.store();
+  }
+
   private shopApi(): ShopApi {
     const api: ShopApi = {
       save: this.save,
@@ -1653,45 +1727,11 @@ export class PlayScene extends Phaser.Scene {
       offers: () => this.offers,
       active: () => this.active,
       gateReady: () => this.voyage.gateOpen(),
-      sell: (ore) => {
-        const list = ore === 'all' ? ORE_IDS : [ore];
-        let total = 0;
-        for (const o of list) {
-          const n = this.cargo[o];
-          if (!n) continue;
-          const v = Math.round(n * priceOf(this.market, o) * this.stats.saleMultiplier);
-          this.cargo[o] = 0;
-          total += v;
-        }
-        if (total > 0) {
-          this.earn(total);
-          sfx.sell();
-          hud.toast(`Sold ore for ${money(total)}`, 'good');
-          this.store();
-        }
-      },
+      sell: (ore) => void this.sellCargo(ore),
       repair: () => this.service(true, false),
       refuel: () => this.service(false, true),
       service: () => this.service(true, true),
-      buy: (id: UpgradeId) => {
-        const oldHull = this.stats.hullMax;
-        const oldFuel = this.stats.fuelMax;
-        const oldShield = this.stats.shieldMax;
-        if (!buyUpgrade(this.save, id)) {
-          sfx.deny();
-          return;
-        }
-        this.stats = this.voyage.stats();
-        this.hull += this.stats.hullMax - oldHull;
-        this.fuel += this.stats.fuelMax - oldFuel;
-        this.shield += this.stats.shieldMax - oldShield;
-        this.turretSpr.setVisible(this.save.levels.turret > 0);
-        this.ensureDrones();
-        sfx.buy();
-        const u = UPGRADES.find((x) => x.id === id);
-        hud.toast(`Installed: ${u?.name} level ${this.save.levels[id]}`, 'good');
-        this.store();
-      },
+      buy: (id: UpgradeId) => void this.buy(id),
       accept: (id) => {
         if (this.active.length >= 2) return;
         const i = this.offers.findIndex((c) => c.id === id);
